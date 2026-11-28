@@ -51,6 +51,7 @@ use App\Http\Controllers\ProjectBudgetController;
 use App\Http\Controllers\ProjectSubcontractController;
 use App\Http\Controllers\ProjectSubcontractPaymentController;
 use App\Http\Controllers\ProjectTaskController;
+use App\Http\Controllers\EmployeeLoanController;
 use App\Http\Controllers\SalaryAdvanceController;
 use App\Http\Controllers\StorageController;
 use App\Http\Controllers\TimesheetController;
@@ -901,8 +902,20 @@ Route::group(['middleware' => $initialMiddleware], function () {
 		Route::post('salary_advances/bulk_restore', [SalaryAdvanceController::class, 'bulk_restore'])->name('salary_advances.bulk_restore');
 		Route::post('salary_advances/bulk_permanent_destroy', [SalaryAdvanceController::class, 'bulk_permanent_destroy'])->name('salary_advances.bulk_permanent_destroy');
 		Route::delete('salary_advances/{id}/permanent_destroy', [SalaryAdvanceController::class, 'permanent_destroy'])->name('salary_advances.permanent_destroy');
+		Route::post('salary_advances/{id}/approve', [SalaryAdvanceController::class, 'approve'])->name('salary_advances.approve');
+		Route::post('salary_advances/{id}/reject', [SalaryAdvanceController::class, 'reject'])->name('salary_advances.reject');
+		Route::post('salary_advances/bulk_approve', [SalaryAdvanceController::class, 'bulk_approve'])->name('salary_advances.bulk_approve');
+		Route::post('salary_advances/bulk_reject', [SalaryAdvanceController::class, 'bulk_reject'])->name('salary_advances.bulk_reject');
 		Route::resource('salary_advances', SalaryAdvanceController::class);
 		Route::post('salary_advances/bulk_destroy', [SalaryAdvanceController::class, 'bulk_destroy'])->name('salary_advances.bulk_destroy');
+
+		Route::get('employee_loans/trash', [EmployeeLoanController::class, 'trash'])->name('employee_loans.trash');
+		Route::post('employee_loans/{id}/restore', [EmployeeLoanController::class, 'restore'])->name('employee_loans.restore');
+		Route::post('employee_loans/bulk_restore', [EmployeeLoanController::class, 'bulk_restore'])->name('employee_loans.bulk_restore');
+		Route::post('employee_loans/bulk_permanent_destroy', [EmployeeLoanController::class, 'bulk_permanent_destroy'])->name('employee_loans.bulk_permanent_destroy');
+		Route::delete('employee_loans/{id}/permanent_destroy', [EmployeeLoanController::class, 'permanent_destroy'])->name('employee_loans.permanent_destroy');
+		Route::resource('employee_loans', EmployeeLoanController::class);
+		Route::post('employee_loans/bulk_destroy', [EmployeeLoanController::class, 'bulk_destroy'])->name('employee_loans.bulk_destroy');
 
 		//Payslip Controller
 		Route::get('payslips/trash', [PayrollController::class, 'trash'])->name('payslips.trash');

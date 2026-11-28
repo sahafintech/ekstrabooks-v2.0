@@ -606,6 +606,18 @@ final class RolesAndPermissionsSeeder extends Seeder
             'salary_advances.update',
             'salary_advances.delete',
             'salary_advances.restore',
+            'salary_advances.approve',
+            'salary_advances.reject',
+
+            // =====================
+            // HR - EMPLOYEE LOANS
+            // =====================
+            'employee_loans.view',
+            'employee_loans.create',
+            'employee_loans.update',
+            'employee_loans.delete',
+            'employee_loans.restore',
+            'employee_loans.approve',
 
             // =====================
             // HR - PAYSLIPS (PAYROLL)
@@ -1072,6 +1084,14 @@ final class RolesAndPermissionsSeeder extends Seeder
             'salary_advances.update',
             'salary_advances.delete',
             'salary_advances.restore',
+            'salary_advances.approve',
+            'salary_advances.reject',
+            'employee_loans.view',
+            'employee_loans.create',
+            'employee_loans.update',
+            'employee_loans.delete',
+            'employee_loans.restore',
+            'employee_loans.approve',
 
             // Payroll
             'payslips.view',
@@ -1432,6 +1452,11 @@ final class RolesAndPermissionsSeeder extends Seeder
             'salary_advances.view',
             'salary_advances.create',
             'salary_advances.update',
+            'salary_advances.approve',
+            'salary_advances.reject',
+            'employee_loans.view',
+            'employee_loans.create',
+            'employee_loans.update',
 
             // Payroll
             'payslips.view',

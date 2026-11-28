@@ -21,11 +21,12 @@ import {
 } from "@/Components/ui/select";
 import { Input } from "@/Components/ui/input";
 import {
+    Check,
     Edit,
-    EyeIcon,
     Plus,
     Trash,
     Trash2,
+    X,
     ChevronUp,
     ChevronDown,
 } from "lucide-react";
@@ -39,7 +40,22 @@ import { SearchableCombobox } from "@/Components/ui/searchable-combobox";
 import { Label } from "@/Components/ui/label";
 import InputError from "@/Components/InputError";
 import DateTimePicker from "@/Components/DateTimePicker";
+import { Badge } from "@/Components/ui/badge";
 import { formatCurrency, parseDateObject } from "@/lib/utils";
+
+const approvalBadge = (status) => {
+    const map = {
+        0: { label: "Pending", className: "border-amber-500 text-amber-700" },
+        1: { label: "Approved", className: "border-green-600 text-green-700" },
+        2: { label: "Rejected", className: "border-red-500 text-red-700" },
+    };
+    const config = map[status] || map[0];
+    return (
+        <Badge variant="outline" className={config.className}>
+            {config.label}
+        </Badge>
+    );
+};
 
 // Delete Confirmation Modal Component
 const DeleteSalaryAdvancesModal = ({
@@ -118,6 +134,7 @@ export default function List({
     accounts = [],
     years = [],
     currencies = [],
+    can_approve = false,
 }) {
     const { flash = {} } = usePage().props;
     const { toast } = useToast();
@@ -301,7 +318,37 @@ export default function List({
 
         if (bulkAction === "delete") {
             setShowDeleteAllModal(true);
+            return;
         }
+
+        if (bulkAction === "approve" || bulkAction === "reject") {
+            setProcessing(true);
+            router.post(
+                route(
+                    bulkAction === "approve"
+                        ? "salary_advances.bulk_approve"
+                        : "salary_advances.bulk_reject"
+                ),
+                { ids: selectedSalaryAdvance },
+                {
+                    preserveScroll: true,
+                    onFinish: () => {
+                        setProcessing(false);
+                        setSelectedSalaryAdvance([]);
+                        setIsAllSelected(false);
+                        setBulkAction("");
+                    },
+                }
+            );
+        }
+    };
+
+    const handleApprove = (id) => {
+        router.post(route("salary_advances.approve", id), {}, { preserveScroll: true });
+    };
+
+    const handleReject = (id) => {
+        router.post(route("salary_advances.reject", id), {}, { preserveScroll: true });
     };
 
     const handleDeleteConfirm = (id) => {
@@ -1168,6 +1215,16 @@ export default function List({
                                         <SelectValue placeholder="Bulk actions" />
                                     </SelectTrigger>
                                     <SelectContent>
+                                        {can_approve ? (
+                                            <>
+                                                <SelectItem value="approve">
+                                                    Approve Selected
+                                                </SelectItem>
+                                                <SelectItem value="reject">
+                                                    Reject Selected
+                                                </SelectItem>
+                                            </>
+                                        ) : null}
                                         <SelectItem value="delete">
                                             Delete Selected
                                         </SelectItem>
@@ -1259,6 +1316,15 @@ export default function List({
                                             Payroll Year{" "}
                                             {renderSortIcon("payroll_year")}
                                         </TableHead>
+                                        <TableHead
+                                            className="cursor-pointer"
+                                            onClick={() =>
+                                                handleSort("approval_status")
+                                            }
+                                        >
+                                            Status{" "}
+                                            {renderSortIcon("approval_status")}
+                                        </TableHead>
                                         <TableHead className="text-right">
                                             Actions
                                         </TableHead>
@@ -1303,19 +1369,40 @@ export default function List({
                                                 <TableCell>
                                                     {salaryAdvance.payroll_year}
                                                 </TableCell>
+                                                <TableCell>
+                                                    {approvalBadge(
+                                                        salaryAdvance.approval_status
+                                                    )}
+                                                </TableCell>
                                                 <TableCell className="text-right">
                                                     <TableActions
                                                         actions={[
-                                                            {
-                                                                label: "View",
-                                                                icon: (
-                                                                    <EyeIcon className="h-4 w-4" />
-                                                                ),
-                                                                href: route(
-                                                                    "salary_advances.show",
-                                                                    salaryAdvance.id
-                                                                ),
-                                                            },
+                                                            ...(can_approve &&
+                                                            Number(salaryAdvance.approval_status) === 0
+                                                                ? [
+                                                                      {
+                                                                          label: "Approve",
+                                                                          icon: (
+                                                                              <Check className="h-4 w-4" />
+                                                                          ),
+                                                                          onClick: () =>
+                                                                              handleApprove(
+                                                                                  salaryAdvance.id
+                                                                              ),
+                                                                      },
+                                                                      {
+                                                                          label: "Reject",
+                                                                          icon: (
+                                                                              <X className="h-4 w-4" />
+                                                                          ),
+                                                                          onClick: () =>
+                                                                              handleReject(
+                                                                                  salaryAdvance.id
+                                                                              ),
+                                                                          destructive: true,
+                                                                      },
+                                                                  ]
+                                                                : []),
                                                             {
                                                                 label: "Edit",
                                                                 icon: (

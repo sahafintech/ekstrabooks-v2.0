@@ -45,6 +45,10 @@ class Employee extends Model {
 		return $this->hasMany(SalaryAdvance::class, 'employee_id');
 	}
 
+	public function loans() {
+		return $this->hasMany(EmployeeLoan::class, 'employee_id');
+	}
+
 	public function documents() {
 		return $this->hasMany(EmployeeDocument::class, 'employee_id');
 	}

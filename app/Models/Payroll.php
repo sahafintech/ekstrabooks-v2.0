@@ -21,6 +21,7 @@ class Payroll extends Model
         'employee_id', 'month', 'year', 'current_salary', 'net_salary',
         'tax_amount', 'taxes', 'tax_calculation_method_id', 'total_allowance',
         'total_deduction', 'absence_fine', 'advance', 'advance_description',
+        'loan', 'loan_description',
         'status', 'transaction_id', 'checker_status', 'checked_by'
     ];
 

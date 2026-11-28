@@ -91,6 +91,7 @@ export function UserSidebar({ ...props }) {
     const departmentsBase = "/user/departments";
     const designationsBase = "/user/designations";
     const salaryAdvancesBase = "/user/salary_advances";
+    const employeeLoansBase = "/user/employee_loans";
     const payslipsBase = "/user/payslips";
     const holidaysBase = "/user/holidays";
     const leavesBase = "/user/leaves";
@@ -427,7 +428,7 @@ export function UserSidebar({ ...props }) {
     // HR & Payroll
     if (userPackage?.payroll_module === 1 && hasAnyPermission([
         "staffs.view", "attendance_devices.view", "attendance_logs.view", "timesheets.view",
-        "departments.view", "designations.view", "salary_advances.view", "payslips.view",
+        "departments.view", "designations.view", "salary_advances.view", "employee_loans.view", "payslips.view",
         "holidays.view", "leaves.view", "awards.view"
     ])) {
         const items = [];
@@ -478,6 +479,13 @@ export function UserSidebar({ ...props }) {
                 title: "Salary Advances",
                 url: route("salary_advances.index"),
                 isActive: url.startsWith(salaryAdvancesBase),
+            });
+        }
+        if (hasPermission("employee_loans.view")) {
+            items.push({
+                title: "Employee Loans",
+                url: route("employee_loans.index"),
+                isActive: url.startsWith(employeeLoansBase),
             });
         }
         if (hasPermission("payslips.view")) {

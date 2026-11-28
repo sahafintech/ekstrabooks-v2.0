@@ -21,6 +21,7 @@ use App\Models\Transaction;
 use App\Models\TransactionMethod;
 use App\Models\User;
 use App\Notifications\SendPayrollApprovalRequest;
+use App\Services\EmployeeLoanService;
 use App\Utilities\Overrider;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -141,6 +142,7 @@ class PayrollController extends Controller
             'total_deduction' => $payrolls->sum('total_deduction'),
             'tax_amount' => $payrolls->sum('tax_amount'),
             'advance' => $payrolls->sum('advance'),
+            'loan' => $payrolls->sum('loan'),
         ];
 
         return Inertia::render('Backend/User/Payroll/List', [
@@ -291,6 +293,15 @@ class PayrollController extends Controller
 
         $payroll = $this->createPayrollRecord($employee, $month, $year, $calculationData, $benefitsData, $businessSettings);
         $payroll->save();
+
+        if (($benefitsData['loan'] ?? 0) > 0) {
+            app(EmployeeLoanService::class)->applyPayrollDeductions(
+                (int) $employee->id,
+                (int) $month,
+                (int) $year,
+                (int) $payroll->id
+            );
+        }
 
         // Create approval records for configured approvers
         $this->createPayrollApprovalRecords($payroll);
@@ -515,13 +526,19 @@ class PayrollController extends Controller
             ->where('year', $year)
             ->where('type', 'deduct')->get();
 
-        if (SalaryAdvance::where('employee_id', $employee->id)->where('payroll_month', $month)->where('payroll_year', $year)->sum('amount') > 0) {
+        $approvedAdvanceAmount = SalaryAdvance::where('employee_id', $employee->id)
+            ->where('payroll_month', $month)
+            ->where('payroll_year', $year)
+            ->where('approval_status', 1)
+            ->sum('amount');
+
+        if ($approvedAdvanceAmount > 0) {
             $salary_benefit = new SalaryBenefit;
             $salary_benefit->employee_id = $employee->id;
             $salary_benefit->month = $month;
             $salary_benefit->year = $year;
             $salary_benefit->description = 'Salary Advance for ' . $month . '/' . $year;
-            $salary_benefit->amount = SalaryAdvance::where('employee_id', $employee->id)->where('payroll_month', $month)->where('payroll_year', $year)->sum('amount');
+            $salary_benefit->amount = $approvedAdvanceAmount;
             $salary_benefit->type = 'advance';
             $salary_benefit->save();
         }
@@ -531,12 +548,16 @@ class PayrollController extends Controller
             ->where('year', $year)
             ->where('type', 'advance')->sum('amount') ?? 0;
 
+        $loanDue = app(EmployeeLoanService::class)->dueLoansForEmployee((int) $employee->id, (int) $month, (int) $year);
+        $loan = (float) ($loanDue['loan'] ?? 0);
+
         return [
             'benefits' => $benefits,
             'deductions' => $deductions,
             'advance' => $advance,
+            'loan' => $loan,
             'total_benefits' => $benefits->sum('amount'),
-            'total_deduction' => $deductions->sum('amount') + $advance,
+            'total_deduction' => $deductions->sum('amount') + $advance + $loan,
         ];
     }
 
@@ -579,6 +600,10 @@ class PayrollController extends Controller
         $payroll->total_deduction = $benefitsData['total_deduction'];
         $payroll->absence_fine = 0;
         $payroll->advance = $benefitsData['advance'];
+        $payroll->loan = $benefitsData['loan'] ?? 0;
+        $payroll->loan_description = ($benefitsData['loan'] ?? 0) > 0
+            ? 'Employee loan installment (includes carry-forward if any)'
+            : null;
         $payroll->status = 0;
 
         return $payroll;
@@ -718,13 +743,19 @@ class PayrollController extends Controller
             }
         }
 
-        if (SalaryAdvance::where('employee_id', $payroll->employee_id)->where('payroll_month', $payroll->month)->where('payroll_year', $payroll->year)->sum('amount') > 0) {
+        $approvedAdvanceAmount = SalaryAdvance::where('employee_id', $payroll->employee_id)
+            ->where('payroll_month', $payroll->month)
+            ->where('payroll_year', $payroll->year)
+            ->where('approval_status', 1)
+            ->sum('amount');
+
+        if ($approvedAdvanceAmount > 0) {
             $salary_benefit = new SalaryBenefit;
             $salary_benefit->employee_id = $payroll->employee_id;
             $salary_benefit->month = $payroll->month;
             $salary_benefit->year = $payroll->year;
             $salary_benefit->description = 'Salary Advance for ' . $payroll->month . '/' . $payroll->year;
-            $salary_benefit->amount = SalaryAdvance::where('employee_id', $payroll->employee_id)->where('payroll_month', $payroll->month)->where('payroll_year', $payroll->year)->sum('amount');
+            $salary_benefit->amount = $approvedAdvanceAmount;
             $salary_benefit->type = 'advance';
             $salary_benefit->save();
         }
@@ -966,7 +997,13 @@ class PayrollController extends Controller
 
                     $totalDeductions = $deductions->sum('amount');
                     $hasAdvance = $payslip->advance > 0;
-                    $hasDeductionsOrAdvance = $totalDeductions > 0 || $hasAdvance;
+                    $loanRepayments = app(EmployeeLoanService::class)->repaymentsForPayslip(
+                        (int) $payslip->employee_id,
+                        (int) $payslip->month,
+                        (int) $payslip->year
+                    );
+                    $hasLoan = $loanRepayments->sum('amount') > 0 || (float) $payslip->loan > 0;
+                    $hasDeductionsOrAdvance = $totalDeductions > 0 || $hasAdvance || $hasLoan;
 
                     if ($hasDeductionsOrAdvance) {
                         // If deductions or advance exist: Dr Current Salary, Cr Net Salary, Cr Deduction/Advance Accounts
@@ -1015,6 +1052,24 @@ class PayrollController extends Controller
                             $advanceTx->ref_type = 'payslip advance';
                             $advanceTx->employee_id = $payslip->employee_id;
                             $advanceTx->save();
+                        }
+
+                        foreach ($loanRepayments as $repayment) {
+                            if (!$repayment->loan?->loan_account_id || $repayment->amount <= 0) {
+                                continue;
+                            }
+                            $loanTx = new Transaction();
+                            $loanTx->trans_date = $paymentDate->format('Y-m-d H:i');
+                            $loanTx->account_id = $repayment->loan->loan_account_id;
+                            $loanTx->dr_cr = 'cr';
+                            $loanTx->transaction_amount = $repayment->amount;
+                            $loanTx->currency_rate = $exchange_rate;
+                            $loanTx->base_currency_amount = $repayment->amount;
+                            $loanTx->description = _lang('Staff Loan Deduction ' . $payslip->month . '/' . $payslip->year) . ' - ' . $payslip->employee->name;
+                            $loanTx->ref_id = $repayment->employee_loan_id;
+                            $loanTx->ref_type = 'payslip loan';
+                            $loanTx->employee_id = $payslip->employee_id;
+                            $loanTx->save();
                         }
                     } else {
                         // Debit net salary 
@@ -1126,7 +1181,13 @@ class PayrollController extends Controller
 
                 $totalDeductions = $deductions->sum('amount');
                 $hasAdvance = $payslip->advance > 0;
-                $hasDeductionsOrAdvance = $totalDeductions > 0 || $hasAdvance;
+                $loanRepayments = app(EmployeeLoanService::class)->repaymentsForPayslip(
+                    (int) $payslip->employee_id,
+                    (int) $payslip->month,
+                    (int) $payslip->year
+                );
+                $hasLoan = $loanRepayments->sum('amount') > 0 || (float) $payslip->loan > 0;
+                $hasDeductionsOrAdvance = $totalDeductions > 0 || $hasAdvance || $hasLoan;
 
                 // Credit liability (net salary)
                 $liabilityTx = new Transaction();
@@ -1189,6 +1250,24 @@ class PayrollController extends Controller
                         $advanceTx->employee_id = $payslip->employee_id;
                         $advanceTx->save();
                     }
+
+                    foreach ($loanRepayments as $repayment) {
+                        if (!$repayment->loan?->loan_account_id || $repayment->amount <= 0) {
+                            continue;
+                        }
+                        $loanTx = new Transaction();
+                        $loanTx->trans_date = Carbon::parse($request->accrue_date)->format('Y-m-d H:i:s');
+                        $loanTx->account_id = $repayment->loan->loan_account_id;
+                        $loanTx->dr_cr = 'cr';
+                        $loanTx->transaction_amount = $repayment->amount;
+                        $loanTx->currency_rate = $exchange_rate;
+                        $loanTx->base_currency_amount = $repayment->amount;
+                        $loanTx->description = _lang('Staff Loan Deduction ' . $payslip->month . '/' . $payslip->year) . ' - ' . $payslip->employee->name;
+                        $loanTx->ref_id = $repayment->employee_loan_id;
+                        $loanTx->ref_type = 'payslip loan';
+                        $loanTx->employee_id = $payslip->employee_id;
+                        $loanTx->save();
+                    }
                 } else {
                     // Debit expense (net salary)
                     $expenseTx = new Transaction();
@@ -1249,13 +1328,20 @@ class PayrollController extends Controller
                 ->where(function($query) {
                     $query->where('ref_type', 'payslip')
                         ->orWhere('ref_type', 'payslip advance')
-                        ->orWhere('ref_type', 'payslip deduction');
+                        ->orWhere('ref_type', 'payslip deduction')
+                        ->orWhere('ref_type', 'payslip loan');
                 })
                 ->where(function($query) use ($payroll) {
                     $query->where('description', 'like', '%' . $payroll->month . '/' . $payroll->year . '%')
                         ->orWhere('description', 'like', '%' . $payroll->month . ' ' . $payroll->year . '%');
                 })
                 ->delete();
+
+            app(EmployeeLoanService::class)->reversePayrollDeductions(
+                (int) $payroll->employee_id,
+                (int) $payroll->month,
+                (int) $payroll->year
+            );
 
             $salaryBenefit = SalaryBenefit::where('employee_id', $payroll->employee_id)
                 ->where('month', $payroll->month)
@@ -1892,7 +1978,8 @@ class PayrollController extends Controller
             ->where(function($query) {
                 $query->where('ref_type', 'payslip')
                     ->orWhere('ref_type', 'payslip advance')
-                    ->orWhere('ref_type', 'payslip deduction');
+                    ->orWhere('ref_type', 'payslip deduction')
+                    ->orWhere('ref_type', 'payslip loan');
             })
             ->where(function($query) use ($payslip) {
                 $query->where('description', 'like', '%' . $payslip->month . '/' . $payslip->year . '%')
@@ -1902,6 +1989,12 @@ class PayrollController extends Controller
             foreach ($transactions as $transaction) {
                 $transaction->delete();
             }
+
+            app(EmployeeLoanService::class)->reversePayrollDeductions(
+                (int) $payslip->employee_id,
+                (int) $payslip->month,
+                (int) $payslip->year
+            );
 
             $salaryBenefit = SalaryBenefit::where('employee_id', $payslip->employee_id)
                 ->where('month', $payslip->month)
