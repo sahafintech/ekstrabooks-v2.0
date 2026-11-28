@@ -879,12 +879,21 @@ class PayrollController extends Controller
         }
 
         $advance = (float) ($request->advance ?? 0);
-        $loan = $request->has('loan')
+        $requestedLoan = $request->has('loan')
             ? (float) $request->loan
             : (float) ($payroll->loan ?? 0);
         $loanDescription = $request->has('loan_description')
             ? $request->loan_description
             : $payroll->loan_description;
+
+        // Keep payslip loan, repayment rows, and loan remaining_balance in sync.
+        $loan = app(EmployeeLoanService::class)->syncPayslipLoanDeduction(
+            (int) $payroll->employee_id,
+            (int) $payroll->month,
+            (int) $payroll->year,
+            $requestedLoan,
+            (int) $payroll->id
+        );
 
         $total_benefits  = $payroll->current_salary + $benefits;
         $total_deduction = $deductions + $advance + $loan;

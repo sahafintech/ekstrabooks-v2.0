@@ -2799,7 +2799,7 @@ export default function List({
                                             className="md:w-1/2 w-full"
                                         />
                                         <p className="text-xs text-muted-foreground mt-1">
-                                            Auto-calculated from active employee loans for this period. Adjust only if needed.
+                                            Changing this updates the loan repayment and remaining balance (cannot exceed remaining loan balance).
                                         </p>
                                         <InputError
                                             message={editErrors.loan}

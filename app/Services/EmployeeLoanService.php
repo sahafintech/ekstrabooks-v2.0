@@ -220,4 +220,101 @@ class EmployeeLoanService
             ->where('payroll_year', $year)
             ->get();
     }
+
+    /**
+     * Replace this period's loan repayments with a (possibly manual) amount.
+     * Restores previous remaining balances first, then re-applies up to available balance.
+     *
+     * @throws \Illuminate\Validation\ValidationException
+     */
+    public function syncPayslipLoanDeduction(
+        int $employeeId,
+        int $month,
+        int $year,
+        float $amount,
+        ?int $payslipId = null
+    ): float {
+        $amount = round(max(0, $amount), 2);
+
+        return DB::transaction(function () use ($employeeId, $month, $year, $amount, $payslipId) {
+            // Undo any repayment already posted for this period.
+            $this->reversePayrollDeductions($employeeId, $month, $year);
+
+            if ($amount <= 0) {
+                return 0.0;
+            }
+
+            // After reverse, balances are restored and completed loans may be active again.
+            $loans = EmployeeLoan::query()
+                ->where('employee_id', $employeeId)
+                ->where('status', EmployeeLoan::STATUS_ACTIVE)
+                ->where('remaining_balance', '>', 0)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $available = round((float) $loans->sum(fn ($loan) => (float) $loan->remaining_balance), 2);
+
+            if ($amount > $available + 0.00001) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'loan' => _lang('Loan deduction cannot exceed remaining loan balance') . ' (' . number_format($available, 2) . ').',
+                ]);
+            }
+
+            $remainingToApply = $amount;
+            $applied = 0.0;
+
+            foreach ($loans as $loan) {
+                if ($remainingToApply <= 0) {
+                    break;
+                }
+
+                $take = min(round((float) $loan->remaining_balance, 2), $remainingToApply);
+                if ($take <= 0) {
+                    continue;
+                }
+
+                EmployeeLoanRepayment::create([
+                    'employee_loan_id' => $loan->id,
+                    'employee_id' => $employeeId,
+                    'payslip_id' => $payslipId,
+                    'payroll_month' => $month,
+                    'payroll_year' => $year,
+                    'amount' => $take,
+                    'business_id' => $loan->business_id,
+                    'user_id' => Auth::id() ?? $loan->user_id,
+                ]);
+
+                $loan->remaining_balance = round((float) $loan->remaining_balance - $take, 2);
+                if ($loan->remaining_balance <= 0.00001) {
+                    $loan->remaining_balance = 0;
+                    $loan->status = EmployeeLoan::STATUS_COMPLETED;
+                }
+                $loan->save();
+
+                $applied = round($applied + $take, 2);
+                $remainingToApply = round($remainingToApply - $take, 2);
+            }
+
+            SalaryBenefit::query()
+                ->where('employee_id', $employeeId)
+                ->where('month', $month)
+                ->where('year', $year)
+                ->where('type', 'loan')
+                ->delete();
+
+            if ($applied > 0) {
+                $salaryBenefit = new SalaryBenefit();
+                $salaryBenefit->employee_id = $employeeId;
+                $salaryBenefit->month = $month;
+                $salaryBenefit->year = $year;
+                $salaryBenefit->description = 'Employee Loan deduction for ' . $month . '/' . $year;
+                $salaryBenefit->amount = $applied;
+                $salaryBenefit->type = 'loan';
+                $salaryBenefit->save();
+            }
+
+            return $applied;
+        });
+    }
 }
