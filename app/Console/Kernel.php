@@ -35,6 +35,8 @@ class Kernel extends ConsoleKernel {
         $schedule->call(function () {
             update_option("cornjob_runs_at", now());
         });
+
+        $schedule->command('reports:purge-exports')->dailyAt('02:15');
     }
 
     /**

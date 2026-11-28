@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { router, useForm } from "@inertiajs/react";
+import React, { useEffect, useState } from "react";
+import { Link, router, useForm, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { SidebarInset } from "@/Components/ui/sidebar";
 import { Button } from "@/Components/ui/button";
@@ -40,11 +40,17 @@ export default function Ledger({
     const [search, setSearch] = useState(filters.search || "");
     const [perPage, setPerPage] = useState(50);
     const [currentPage, setCurrentPage] = useState(meta.current_page || 1);
+    const { flash = {} } = usePage().props;
 
     const { data, setData, post, processing } = useForm({
         date1: parseDateObject(date1),
         date2: parseDateObject(date2)
     });
+
+    useEffect(() => {
+        if (flash?.success) toast.success(flash.success);
+        if (flash?.error) toast.error(flash.error);
+    }, [flash]);
 
     const handleSearch = (e) => {
         e.preventDefault();
@@ -340,8 +346,15 @@ export default function Ledger({
     };
 
     const handleExport = () => {
-        window.location.href = route('reports.ledger_export')
-    }
+        toast.message("Preparing export…", {
+            description:
+                "Small ranges download immediately. Large ranges are queued — check My Exports when ready.",
+        });
+        window.location.href = route("reports.ledger_export", {
+            date1: data.date1,
+            date2: data.date2,
+        });
+    };
 
     return (
         <AuthenticatedLayout>
@@ -390,7 +403,14 @@ export default function Ledger({
                                 <Button variant="outline" onClick={handlePrint}>
                                     Print
                                 </Button>
-                                <Button variant="outline" onClick={handleExport}>Export</Button>
+                                <Button variant="outline" onClick={handleExport}>
+                                    Export CSV
+                                </Button>
+                                <Button variant="ghost" asChild>
+                                    <Link href={route("reports.exports.index")}>
+                                        My Exports
+                                    </Link>
+                                </Button>
                             </div>
                             <div className="flex items-center gap-2">
                                 <span className="text-sm text-gray-500">Show</span>

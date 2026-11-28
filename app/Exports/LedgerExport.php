@@ -10,11 +10,12 @@ use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 
+/**
+ * Legacy XLSX export kept for compatibility.
+ * Prefer ReportExportService CSV (sync stream or queued) for large ranges.
+ */
 class LedgerExport implements FromView, WithTitle, WithColumnFormatting
 {
-    /**
-     * @return \Illuminate\Support\Collection
-     */
     protected $date1;
     protected $date2;
 
@@ -26,32 +27,28 @@ class LedgerExport implements FromView, WithTitle, WithColumnFormatting
 
     public function view(): View
     {
-        $date1 = $this->date1;
-        $date2 = $this->date2;
+        $date1 = Carbon::parse($this->date1)->startOfDay();
+        $date2 = Carbon::parse($this->date2)->endOfDay();
+        $range = [$date1->toDateTimeString(), $date2->toDateTimeString()];
 
-        // Get all accounts with transactions grouped by account
-        $accounts = Account::with(['transactions' => function ($query) use ($date1, $date2) {
-            $query->whereDate('trans_date', '>=', $date1)
-                ->whereDate('trans_date', '<=', $date2)
-                ->orderBy('trans_date', 'asc');
+        $accounts = Account::with(['transactions' => function ($query) use ($range) {
+            $query->whereBetween('trans_date', $range)
+                ->orderBy('trans_date')
+                ->orderBy('id');
         }])
-            ->whereHas('transactions', function ($query) use ($date1, $date2) {
-                $query->whereDate('trans_date', '>=', $date1)
-                    ->whereDate('trans_date', '<=', $date2);
+            ->whereHas('transactions', function ($query) use ($range) {
+                $query->whereBetween('trans_date', $range);
             })
-            ->withSum(['transactions as cr_amount' => function ($query) use ($date1, $date2) {
+            ->withSum(['transactions as cr_amount' => function ($query) use ($range) {
                 $query->where('dr_cr', 'cr')
-                    ->whereDate('trans_date', '>=', $date1)
-                    ->whereDate('trans_date', '<=', $date2);
+                    ->whereBetween('trans_date', $range);
             }], 'base_currency_amount')
-            ->withSum(['transactions as dr_amount' => function ($query) use ($date1, $date2) {
+            ->withSum(['transactions as dr_amount' => function ($query) use ($range) {
                 $query->where('dr_cr', 'dr')
-                    ->whereDate('trans_date', '>=', $date1)
-                    ->whereDate('trans_date', '<=', $date2);
+                    ->whereBetween('trans_date', $range);
             }], 'base_currency_amount')
             ->get();
 
-        // Calculate grand totals and prepare account data
         $grand_total_debit = 0;
         $grand_total_credit = 0;
         $report_data = [];
@@ -63,8 +60,8 @@ class LedgerExport implements FromView, WithTitle, WithColumnFormatting
 
             $debit_amount = $account->dr_amount ?? 0;
             $credit_amount = $account->cr_amount ?? 0;
-            $balance = $account->dr_cr == 'dr' 
-                ? $debit_amount - $credit_amount 
+            $balance = $account->dr_cr == 'dr'
+                ? $debit_amount - $credit_amount
                 : $credit_amount - $debit_amount;
 
             $grand_total_debit += $debit_amount;
@@ -84,8 +81,8 @@ class LedgerExport implements FromView, WithTitle, WithColumnFormatting
 
         return view('backend.user.reports.exports.ledger', [
             'report_data' => $report_data,
-            'date1' => Carbon::parse($date1),
-            'date2' => Carbon::parse($date2),
+            'date1' => $date1,
+            'date2' => $date2,
             'currency' => request()->activeBusiness->currency,
             'business_name' => request()->activeBusiness->name,
             'grand_total_debit' => $grand_total_debit,

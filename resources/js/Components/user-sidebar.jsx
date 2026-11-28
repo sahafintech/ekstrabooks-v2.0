@@ -130,6 +130,7 @@ export function UserSidebar({ ...props }) {
     const reportsIncomeByCustomer = "/user/reports/income_by_customer";
     const reportsInventoryDetails = "/user/reports/inventory_details";
     const reportsInventorySummary = "/user/reports/inventory_summary";
+    const reportsExportsBase = "/user/reports/exports";
 
     const data = {
         user: {
@@ -686,6 +687,13 @@ export function UserSidebar({ ...props }) {
                 title: "General Ledger",
                 url: route("reports.ledger"),
                 isActive: url.startsWith(reportsLedgerBase),
+            });
+        }
+        if (hasPermission("reports.journal") || hasPermission("reports.ledger")) {
+            items.push({
+                title: "My Exports",
+                url: route("reports.exports.index"),
+                isActive: url.startsWith(reportsExportsBase),
             });
         }
         if (hasPermission("reports.income_statement")) {

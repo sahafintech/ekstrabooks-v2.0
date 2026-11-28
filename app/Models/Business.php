@@ -25,8 +25,20 @@ class Business extends Model {
     protected static function booted(): void {
         if (Auth::check()) {
             static::addGlobalScope('business_id', function (Builder $builder) {
-                if (request()->has('activeBusiness')) {
-                    $builder->whereIn('business.id', request()->businessList->pluck('id'));
+                if (!request()->has('activeBusiness')) {
+                    return;
+                }
+
+                // Web requests set businessList; queue/jobs often only set activeBusiness.
+                $businessList = request()->businessList;
+                if ($businessList) {
+                    $builder->whereIn('business.id', collect($businessList)->pluck('id')->filter()->all());
+                    return;
+                }
+
+                $activeBusiness = request()->activeBusiness;
+                if ($activeBusiness && isset($activeBusiness->id)) {
+                    $builder->where('business.id', $activeBusiness->id);
                 }
             });
         }

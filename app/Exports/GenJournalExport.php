@@ -2,7 +2,6 @@
 
 namespace App\Exports;
 
-use App\Models\Invoice;
 use App\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
@@ -11,11 +10,12 @@ use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 
+/**
+ * Legacy XLSX export kept for compatibility.
+ * Prefer ReportExportService CSV (sync stream or queued) for large ranges.
+ */
 class GenJournalExport implements FromView, WithTitle, WithColumnFormatting
 {
-    /**
-     * @return \Illuminate\Support\Collection
-     */
     protected $date1;
     protected $date2;
 
@@ -27,25 +27,23 @@ class GenJournalExport implements FromView, WithTitle, WithColumnFormatting
 
     public function view(): View
     {
-        $data = array();
-        $date1 = $this->date1;
-        $date2 = $this->date2;
+        $date1 = Carbon::parse($this->date1)->startOfDay();
+        $date2 = Carbon::parse($this->date2)->endOfDay();
 
-        $data['report_data'] = Transaction::with([
-            'account',
-            'customer',
-            'vendor',
-            'employee',
-            'tax',
-            'invoice.customer',
-            'receipt.customer',
-            'journal',
-        ])
-            ->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'")
+        $data['report_data'] = Transaction::query()
+            ->with([
+                'account:id,account_name,account_code,dr_cr',
+                'customer:id,name',
+                'vendor:id,name',
+                'employee:id,name',
+            ])
+            ->whereBetween('trans_date', [$date1->toDateTimeString(), $date2->toDateTimeString()])
+            ->orderBy('trans_date')
+            ->orderBy('id')
             ->get();
 
-        $data['date1'] = Carbon::parse($date1);
-        $data['date2'] = Carbon::parse($date2);
+        $data['date1'] = $date1;
+        $data['date2'] = $date2;
 
         return view('backend.user.reports.exports.gen_journal', $data);
     }

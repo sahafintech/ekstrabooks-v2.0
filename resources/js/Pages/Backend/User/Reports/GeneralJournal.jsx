@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { router, useForm } from "@inertiajs/react";
+import React, { useEffect, useState } from "react";
+import { Link, router, useForm, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { SidebarInset } from "@/Components/ui/sidebar";
 import { Button } from "@/Components/ui/button";
@@ -80,14 +80,27 @@ export default function GeneralJournal({
     const [sorting, setSorting] = useState(
         filters.sorting || { column: "trans_date", direction: "desc" }
     );
+    const { flash = {} } = usePage().props;
 
     const { data, setData, post, processing } = useForm({
         date1: parseDateObject(date1),
         date2: parseDateObject(date2),
     });
 
+    useEffect(() => {
+        if (flash?.success) toast.success(flash.success);
+        if (flash?.error) toast.error(flash.error);
+    }, [flash]);
+
     const handleExport = () => {
-        window.location.href = route("reports.gen_journal_export");
+        toast.message("Preparing export…", {
+            description:
+                "Small ranges download immediately. Large ranges are queued — check My Exports when ready.",
+        });
+        window.location.href = route("reports.gen_journal_export", {
+            date1: data.date1,
+            date2: data.date2,
+        });
     };
 
     const handleSearch = (e) => {
@@ -317,7 +330,12 @@ export default function GeneralJournal({
                                     variant="outline"
                                     onClick={handleExport}
                                 >
-                                    Export
+                                    Export CSV
+                                </Button>
+                                <Button variant="ghost" asChild>
+                                    <Link href={route("reports.exports.index")}>
+                                        My Exports
+                                    </Link>
                                 </Button>
                             </div>
                             <div className="flex items-center gap-2">

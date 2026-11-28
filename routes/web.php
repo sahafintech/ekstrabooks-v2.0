@@ -950,7 +950,12 @@ Route::group(['middleware' => $initialMiddleware], function () {
 		Route::match(['get', 'post'], 'reports/tax_report', [ReportController::class, 'tax_report'])->name('reports.tax_report');
 		Route::get('reports/ledger_export', [ReportController::class, 'ledger_export'])->name('reports.ledger_export');
 		Route::get('reports/gen_journal_export', [ReportController::class, 'gen_journal_export'])->name('reports.gen_journal_export');
-		Route::get('reports/journal_export', [ReportController::class, 'journal_export'])->name('reports.journal_export');
+		Route::get('reports/journal_export', [ReportController::class, 'gen_journal_export'])->name('reports.journal_export');
+		Route::get('reports/exports', [ReportController::class, 'report_exports'])->name('reports.exports.index');
+		Route::get('reports/exports/progress', [ReportController::class, 'report_exports_progress'])->name('reports.exports.progress');
+		Route::get('reports/exports/{id}/download', [ReportController::class, 'download_report_export'])
+			->middleware('signed')
+			->name('reports.exports.download');
 		Route::get('reports/income_statement_export', [ReportController::class, 'income_statement_export'])->name('reports.income_statement_export');
 		Route::get('reports/trial_balance_export', [ReportController::class, 'trial_balance_export'])->name('reports.trial_balance_export');
 		Route::get('reports/balance_sheet_export', [ReportController::class, 'balance_sheet_export'])->name('reports.balance_sheet_export');

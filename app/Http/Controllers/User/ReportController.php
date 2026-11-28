@@ -3,12 +3,10 @@
 namespace App\Http\Controllers\User;
 
 use App\Exports\BalanceSheetExport;
-use App\Exports\GenJournalExport;
 use App\Exports\IncomeByCustomerExport;
 use App\Exports\IncomeStatementExport;
 use App\Exports\InventoryDetailsExport;
 use App\Exports\InventorySummaryExport;
-use App\Exports\LedgerExport;
 use App\Exports\PayablesExport;
 use App\Exports\PayrollCostExport;
 use App\Exports\PayrollSummaryExport;
@@ -32,14 +30,18 @@ use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\Receipt;
 use App\Models\ReceiptItem;
+use App\Models\ReportExport;
 use App\Models\SubCategory;
 use App\Models\Transaction;
 use App\Models\Vendor;
+use App\Services\ReportExportService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -748,25 +750,27 @@ class ReportController extends Controller
 
 	private function generate_ledger_report($date1, $date2, $search, $per_page)
 	{
+		$range = [
+			Carbon::parse($date1)->startOfDay()->toDateTimeString(),
+			Carbon::parse($date2)->endOfDay()->toDateTimeString(),
+		];
+
 		// Get all accounts with transactions (no pagination yet)
-		$accounts_query = Account::with(['transactions' => function ($query) use ($date1, $date2) {
-			$query->whereDate('trans_date', '>=', $date1)
-				->whereDate('trans_date', '<=', $date2)
-				->orderBy('trans_date', 'asc');
+		$accounts_query = Account::with(['transactions' => function ($query) use ($range) {
+			$query->whereBetween('trans_date', $range)
+				->orderBy('trans_date', 'asc')
+				->orderBy('id');
 		}])
-			->whereHas('transactions', function ($query) use ($date1, $date2) {
-				$query->whereDate('trans_date', '>=', $date1)
-					->whereDate('trans_date', '<=', $date2);
+			->whereHas('transactions', function ($query) use ($range) {
+				$query->whereBetween('trans_date', $range);
 			})
-			->withSum(['transactions as cr_amount' => function ($query) use ($date1, $date2) {
+			->withSum(['transactions as cr_amount' => function ($query) use ($range) {
 				$query->where('dr_cr', 'cr')
-					->whereDate('trans_date', '>=', $date1)
-					->whereDate('trans_date', '<=', $date2);
+					->whereBetween('trans_date', $range);
 			}], 'base_currency_amount')
-			->withSum(['transactions as dr_amount' => function ($query) use ($date1, $date2) {
+			->withSum(['transactions as dr_amount' => function ($query) use ($range) {
 				$query->where('dr_cr', 'dr')
-					->whereDate('trans_date', '>=', $date1)
-					->whereDate('trans_date', '<=', $date2);
+					->whereBetween('trans_date', $range);
 			}], 'base_currency_amount');
 
 		if (!empty($search)) {
@@ -920,7 +924,10 @@ class ReportController extends Controller
 			$sorting = $request->get('sorting', ['column' => 'trans_date', 'direction' => 'desc']);
 
 			$query = Transaction::with('account')
-				->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'");
+				->whereBetween('trans_date', [
+					Carbon::parse($date1)->startOfDay()->toDateTimeString(),
+					Carbon::parse($date2)->endOfDay()->toDateTimeString(),
+				]);
 
 			// Apply search if provided
 			if (!empty($search)) {
@@ -950,6 +957,8 @@ class ReportController extends Controller
 			}
 
 			$transactions = $query->paginate($per_page);
+			$rangeStart = Carbon::parse($date1)->startOfDay()->toDateTimeString();
+			$rangeEnd = Carbon::parse($date2)->endOfDay()->toDateTimeString();
 
 			return Inertia::render('Backend/User/Reports/GeneralJournal', [
 				'transactions' => $transactions->getCollection()->map(function ($transaction) {
@@ -974,8 +983,8 @@ class ReportController extends Controller
 					'search' => $search,
 					'sorting' => $sorting,
 				],
-				'total_debit' => Transaction::where('dr_cr', 'dr')->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'")->sum('base_currency_amount'),
-				'total_credit' => Transaction::where('dr_cr', 'cr')->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'")->sum('base_currency_amount'),
+				'total_debit' => Transaction::where('dr_cr', 'dr')->whereBetween('trans_date', [$rangeStart, $rangeEnd])->sum('base_currency_amount'),
+				'total_credit' => Transaction::where('dr_cr', 'cr')->whereBetween('trans_date', [$rangeStart, $rangeEnd])->sum('base_currency_amount'),
 			]);
 		} else {
 			@ini_set('max_execution_time', 0);
@@ -992,7 +1001,10 @@ class ReportController extends Controller
 			$sorting = $request->get('sorting', ['column' => 'trans_date', 'direction' => 'desc']);
 
 			$query = Transaction::with('account')
-				->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'");
+				->whereBetween('trans_date', [
+					Carbon::parse($date1)->startOfDay()->toDateTimeString(),
+					Carbon::parse($date2)->endOfDay()->toDateTimeString(),
+				]);
 
 			// Apply search if provided
 			if (!empty($search)) {
@@ -1022,6 +1034,8 @@ class ReportController extends Controller
 			}
 
 			$transactions = $query->paginate($per_page);
+			$rangeStart = Carbon::parse($date1)->startOfDay()->toDateTimeString();
+			$rangeEnd = Carbon::parse($date2)->endOfDay()->toDateTimeString();
 
 			return Inertia::render('Backend/User/Reports/GeneralJournal', [
 				'transactions' => $transactions->items(),
@@ -1043,8 +1057,8 @@ class ReportController extends Controller
 					'search' => $search,
 					'sorting' => $sorting,
 				],
-				'total_debit' => Transaction::where('dr_cr', 'dr')->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'")->sum('base_currency_amount'),
-				'total_credit' => Transaction::where('dr_cr', 'cr')->whereRaw("date(transactions.trans_date) >= '$date1' AND date(transactions.trans_date) <= '$date2'")->sum('base_currency_amount'),
+				'total_debit' => Transaction::where('dr_cr', 'dr')->whereBetween('trans_date', [$rangeStart, $rangeEnd])->sum('base_currency_amount'),
+				'total_credit' => Transaction::where('dr_cr', 'cr')->whereBetween('trans_date', [$rangeStart, $rangeEnd])->sum('base_currency_amount'),
 			]);
 		}
 	}
@@ -2120,14 +2134,180 @@ class ReportController extends Controller
 		}
 	}
 
-	public function ledger_export()
+	public function ledger_export(Request $request, ReportExportService $exportService)
 	{
-		return Excel::download(new LedgerExport(session('start_date'), session('end_date')), request()->activeBusiness->name . ' - ledger ' . now()->format('d m Y') . '.xlsx');
+		[$date1, $date2] = $exportService->resolveDateRange(
+			$request->get('date1', session('start_date')),
+			$request->get('date2', session('end_date'))
+		);
+
+		if ($exportService->exceedsMaxRange($date1, $date2)) {
+			return redirect()
+				->route('reports.ledger')
+				->with('error', _lang('Please narrow the date range to 3 years or less before exporting.'));
+		}
+
+		session(['start_date' => $date1->toDateString(), 'end_date' => $date2->toDateString()]);
+
+		$businessId = (int) $request->activeBusiness->id;
+		$rowCount = $exportService->countLedgerRows($date1, $date2, $businessId);
+
+		if ($rowCount <= ReportExportService::SYNC_ROW_THRESHOLD) {
+			return $exportService->streamLedgerCsv(
+				$date1,
+				$date2,
+				$businessId,
+				$request->activeBusiness->name,
+				$request->activeBusiness->currency
+			);
+		}
+
+		$export = $exportService->createAndDispatch(
+			$request,
+			ReportExport::TYPE_LEDGER,
+			$date1,
+			$date2
+		);
+
+		return redirect()
+			->route('reports.exports.index')
+			->with('success', _lang('Large ledger export started. You can download it when ready.'))
+			->with('export_id', $export->id);
 	}
 
-	public function gen_journal_export()
+	public function gen_journal_export(Request $request, ReportExportService $exportService)
 	{
-		return Excel::download(new GenJournalExport(session('start_date'), session('end_date')), request()->activeBusiness->name . ' - General journal ' . now()->format('d m Y') . '.xlsx');
+		[$date1, $date2] = $exportService->resolveDateRange(
+			$request->get('date1', session('start_date')),
+			$request->get('date2', session('end_date'))
+		);
+
+		if ($exportService->exceedsMaxRange($date1, $date2)) {
+			return redirect()
+				->route('reports.journal')
+				->with('error', _lang('Please narrow the date range to 3 years or less before exporting.'));
+		}
+
+		session(['start_date' => $date1->toDateString(), 'end_date' => $date2->toDateString()]);
+
+		$businessId = (int) $request->activeBusiness->id;
+		$rowCount = $exportService->countJournalRows($date1, $date2, $businessId);
+
+		if ($rowCount <= ReportExportService::SYNC_ROW_THRESHOLD) {
+			return $exportService->streamJournalCsv(
+				$date1,
+				$date2,
+				$businessId,
+				$request->activeBusiness->name,
+				$request->activeBusiness->currency
+			);
+		}
+
+		$export = $exportService->createAndDispatch(
+			$request,
+			ReportExport::TYPE_GENERAL_JOURNAL,
+			$date1,
+			$date2
+		);
+
+		return redirect()
+			->route('reports.exports.index')
+			->with('success', _lang('Large journal export started. You can download it when ready.'))
+			->with('export_id', $export->id);
+	}
+
+	public function report_exports(Request $request)
+	{
+		$exports = ReportExport::query()
+			->where('user_id', $request->user()->id)
+			->where('business_id', $request->activeBusiness->id)
+			->orderByDesc('id')
+			->paginate(20)
+			->through(fn (ReportExport $export) => $this->transformReportExport($export));
+
+		return Inertia::render('Backend/User/Reports/Exports', [
+			'exports' => $exports->items(),
+			'meta' => [
+				'current_page' => $exports->currentPage(),
+				'last_page' => $exports->lastPage(),
+				'per_page' => $exports->perPage(),
+				'total' => $exports->total(),
+				'from' => $exports->firstItem(),
+				'to' => $exports->lastItem(),
+			],
+		]);
+	}
+
+	public function report_exports_progress(Request $request)
+	{
+		$exports = ReportExport::query()
+			->where('user_id', $request->user()->id)
+			->where('business_id', $request->activeBusiness->id)
+			->whereIn('status', [
+				ReportExport::STATUS_PENDING,
+				ReportExport::STATUS_PROCESSING,
+				ReportExport::STATUS_READY,
+				ReportExport::STATUS_FAILED,
+			])
+			->orderByDesc('id')
+			->limit(20)
+			->get()
+			->map(fn (ReportExport $export) => $this->transformReportExport($export))
+			->values();
+
+		return response()->json([
+			'exports' => $exports,
+		]);
+	}
+
+	protected function transformReportExport(ReportExport $export): array
+	{
+		$downloadable = $export->isDownloadable();
+
+		return [
+			'id' => $export->id,
+			'type' => $export->type,
+			'type_label' => $export->typeLabel(),
+			'format' => $export->format,
+			'status' => $export->status,
+			'file_name' => $export->file_name,
+			'row_count' => $export->row_count,
+			'processed_rows' => (int) ($export->processed_rows ?? 0),
+			'total_rows' => $export->total_rows !== null ? (int) $export->total_rows : null,
+			'progress' => $export->progressPercent(),
+			'error' => $export->error,
+			'filters' => $export->filters,
+			'ready_at' => optional($export->ready_at)?->toDateTimeString(),
+			'expires_at' => optional($export->expires_at)?->toDateTimeString(),
+			'created_at' => optional($export->created_at)?->toDateTimeString(),
+			'downloadable' => $downloadable,
+			'download_url' => $downloadable
+				? URL::temporarySignedRoute(
+					'reports.exports.download',
+					now()->addHours(12),
+					['id' => $export->id]
+				)
+				: null,
+		];
+	}
+
+	public function download_report_export(Request $request, $id)
+	{
+		$export = ReportExport::query()
+			->where('id', $id)
+			->where('user_id', $request->user()->id)
+			->where('business_id', $request->activeBusiness->id)
+			->firstOrFail();
+
+		if (!$export->isDownloadable()) {
+			return redirect()
+				->route('reports.exports.index')
+				->with('error', _lang('This export is not ready or has expired.'));
+		}
+
+		return Storage::disk('local')->download($export->file_path, $export->file_name, [
+			'Content-Type' => 'text/csv; charset=UTF-8',
+		]);
 	}
 
 	public function income_statement_export()
