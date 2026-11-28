@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Cronjobs\DefferedInvoiceTask;
+use App\Exports\DefferedRecognitionExport;
 use App\Imports\DefferedInvoiceImport;
 use App\Models\Account;
 use App\Models\Attachment;
@@ -115,6 +117,493 @@ class DefferedInvoiceController extends Controller
             'summary' => $summary,
             'trashed_invoices' => Invoice::onlyTrashed()->where('is_deffered', 1)->count(),
         ]);
+    }
+
+    public function recognition(Request $request)
+    {
+        $per_page = $request->get('per_page', 50);
+        $search = $request->get('search', '');
+        $sorting = $request->get('sorting', ['column' => 'id', 'direction' => 'desc']);
+        $customer_id = $request->get('customer_id', '');
+        $recognitionStatus = $request->get('recognition_status', '');
+        $today = Carbon::today()->toDateString();
+
+        $allowedSortColumns = [
+            'id',
+            'invoice_number',
+            'deffered_start',
+            'deffered_end',
+            'grand_total',
+        ];
+        $sortColumn = in_array($sorting['column'] ?? '', $allowedSortColumns, true)
+            ? $sorting['column']
+            : 'id';
+        $sortDirection = ($sorting['direction'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+
+        $query = Invoice::query()
+            ->where('is_deffered', 1)
+            ->with([
+                'customer:id,name',
+                'deffered_earnings' => function ($q) {
+                    $q->whereNull('deleted_at')->orderBy('start_date')->orderBy('id');
+                },
+            ])
+            ->withSum(['deffered_earnings as earnings_total' => function ($q) {
+                $q->whereNull('deleted_at');
+            }], 'transaction_amount')
+            ->withSum(['deffered_earnings as earned_total' => function ($q) {
+                $q->whereNull('deleted_at')->where('status', 1);
+            }], 'transaction_amount')
+            ->withSum(['deffered_earnings as unearned_total' => function ($q) {
+                $q->whereNull('deleted_at')->where('status', 0);
+            }], 'transaction_amount')
+            ->withCount([
+                'deffered_earnings as earnings_count' => function ($q) {
+                    $q->whereNull('deleted_at');
+                },
+                'deffered_earnings as earned_count' => function ($q) {
+                    $q->whereNull('deleted_at')->where('status', 1);
+                },
+                'deffered_earnings as unearned_count' => function ($q) {
+                    $q->whereNull('deleted_at')->where('status', 0);
+                },
+                'deffered_earnings as due_pending_count' => function ($q) use ($today) {
+                    $q->whereNull('deleted_at')
+                        ->where('status', 0)
+                        ->whereDate('end_date', '<=', $today);
+                },
+            ]);
+
+        if (!empty($search)) {
+            $query->where(function ($q) use ($search) {
+                $q->whereHas('customer', function ($q2) use ($search) {
+                    $q2->where('name', 'like', "%{$search}%");
+                })
+                    ->orWhere('invoice_number', 'like', "%{$search}%")
+                    ->orWhere('title', 'like', "%{$search}%")
+                    ->orWhere('order_number', 'like', "%{$search}%");
+            });
+        }
+
+        if (!empty($customer_id)) {
+            $query->where('customer_id', $customer_id);
+        }
+
+        if ($recognitionStatus === 'overdue') {
+            $query->whereHas('deffered_earnings', function ($q) use ($today) {
+                $q->where('status', 0)->whereDate('end_date', '<=', $today);
+            });
+        } elseif ($recognitionStatus === 'unearned') {
+            $query->whereDoesntHave('deffered_earnings', function ($q) {
+                $q->where('status', 1);
+            })->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 0);
+            });
+        } elseif ($recognitionStatus === 'partial') {
+            $query->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 1);
+            })->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 0);
+            });
+        } elseif ($recognitionStatus === 'full') {
+            $query->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 1);
+            })->whereDoesntHave('deffered_earnings', function ($q) {
+                $q->where('status', 0);
+            });
+        } elseif ($recognitionStatus === 'no_schedule') {
+            $query->whereDoesntHave('deffered_earnings');
+        }
+
+        $summaryQuery = Invoice::query()->where('is_deffered', 1);
+        if (!empty($customer_id)) {
+            $summaryQuery->where('customer_id', $customer_id);
+        }
+
+        $invoiceIdsForSummary = (clone $summaryQuery)->pluck('id');
+
+        $earningsAgg = DefferedEarning::query()
+            ->whereIn('invoice_id', $invoiceIdsForSummary)
+            ->selectRaw('
+                COALESCE(SUM(transaction_amount), 0) as total,
+                COALESCE(SUM(CASE WHEN status = 1 THEN transaction_amount ELSE 0 END), 0) as earned,
+                COALESCE(SUM(CASE WHEN status = 0 THEN transaction_amount ELSE 0 END), 0) as unearned,
+                SUM(CASE WHEN status = 0 AND DATE(end_date) <= ? THEN 1 ELSE 0 END) as due_pending
+            ', [$today])
+            ->first();
+
+        $summary = [
+            'total_invoices' => $invoiceIdsForSummary->count(),
+            'total' => (float) ($earningsAgg->total ?? 0),
+            'earned' => (float) ($earningsAgg->earned ?? 0),
+            'unearned' => (float) ($earningsAgg->unearned ?? 0),
+            'due_pending' => (int) ($earningsAgg->due_pending ?? 0),
+            'currency' => get_business_option('currency'),
+        ];
+
+        $invoices = $query->orderBy($sortColumn, $sortDirection)
+            ->paginate($per_page)
+            ->through(function (Invoice $invoice) use ($today) {
+                $earningsTotal = (float) ($invoice->earnings_total ?? 0);
+                $earnedTotal = (float) ($invoice->earned_total ?? 0);
+                $unearnedTotal = (float) ($invoice->unearned_total ?? 0);
+                $duePendingCount = (int) ($invoice->due_pending_count ?? 0);
+                $earnedCount = (int) ($invoice->earned_count ?? 0);
+                $unearnedCount = (int) ($invoice->unearned_count ?? 0);
+                $earningsCount = (int) ($invoice->earnings_count ?? 0);
+
+                if ($earningsCount === 0) {
+                    $recognitionStatusLabel = 'no_schedule';
+                } elseif ($unearnedCount === 0) {
+                    $recognitionStatusLabel = 'full';
+                } elseif ($earnedCount === 0) {
+                    $recognitionStatusLabel = 'unearned';
+                } else {
+                    $recognitionStatusLabel = 'partial';
+                }
+
+                return [
+                    'id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                    'title' => $invoice->title,
+                    'customer' => $invoice->customer ? [
+                        'id' => $invoice->customer->id,
+                        'name' => $invoice->customer->name,
+                    ] : null,
+                    'period_start' => $invoice->getRawOriginal('deffered_start'),
+                    'period_end' => $invoice->getRawOriginal('deffered_end'),
+                    'period_start_formatted' => $invoice->deffered_start,
+                    'period_end_formatted' => $invoice->deffered_end,
+                    'currency' => $invoice->currency,
+                    'payment_status' => (int) $invoice->status,
+                    'total' => $earningsTotal,
+                    'earned' => $earnedTotal,
+                    'unearned' => $unearnedTotal,
+                    'recognition_status' => $recognitionStatusLabel,
+                    'due_pending_count' => $duePendingCount,
+                    'earnings_count' => $earningsCount,
+                    'earnings' => $invoice->deffered_earnings->map(function (DefferedEarning $earning) use ($today) {
+                        $endDate = $earning->getRawOriginal('end_date');
+                        $status = (int) $earning->status;
+                        $isDue = $status === 0 && $endDate && $endDate <= $today;
+
+                        return [
+                            'id' => $earning->id,
+                            'start_date' => $earning->getRawOriginal('start_date'),
+                            'end_date' => $endDate,
+                            'start_date_formatted' => $earning->start_date,
+                            'end_date_formatted' => $earning->end_date,
+                            'number_of_days' => (int) ($earning->getRawOriginal('number_of_days') ?? $earning->getRawOriginal('days') ?? 0),
+                            'transaction_amount' => (float) $earning->getRawOriginal('transaction_amount'),
+                            'currency' => $earning->currency,
+                            'status' => $status,
+                            'is_due' => $isDue,
+                        ];
+                    })->values(),
+                ];
+            });
+
+        return Inertia::render('Backend/User/Invoice/Deffered/Recognition', [
+            'invoices' => $invoices->items(),
+            'meta' => [
+                'current_page' => $invoices->currentPage(),
+                'per_page' => $invoices->perPage(),
+                'from' => $invoices->firstItem(),
+                'to' => $invoices->lastItem(),
+                'total' => $invoices->total(),
+                'last_page' => $invoices->lastPage(),
+            ],
+            'filters' => [
+                'search' => $search,
+                'per_page' => $per_page,
+                'customer_id' => $customer_id,
+                'recognition_status' => $recognitionStatus,
+                'sorting' => [
+                    'column' => $sortColumn,
+                    'direction' => $sortDirection,
+                ],
+            ],
+            'customers' => Customer::select('id', 'name')->orderBy('name')->get(),
+            'summary' => $summary,
+            'today' => $today,
+        ]);
+    }
+
+    public function exportRecognition(Request $request)
+    {
+        $search = $request->get('search', '');
+        $sorting = $request->get('sorting', ['column' => 'id', 'direction' => 'desc']);
+        $customer_id = $request->get('customer_id', '');
+        $recognitionStatus = $request->get('recognition_status', '');
+        $today = Carbon::today()->toDateString();
+
+        $allowedSortColumns = [
+            'id',
+            'invoice_number',
+            'deffered_start',
+            'deffered_end',
+            'grand_total',
+        ];
+        $sortColumn = in_array($sorting['column'] ?? '', $allowedSortColumns, true)
+            ? $sorting['column']
+            : 'id';
+        $sortDirection = ($sorting['direction'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+
+        $query = Invoice::query()
+            ->where('is_deffered', 1)
+            ->with([
+                'customer:id,name',
+                'deffered_earnings' => function ($q) {
+                    $q->whereNull('deleted_at')->orderBy('start_date')->orderBy('id');
+                },
+            ])
+            ->withSum(['deffered_earnings as earnings_total' => function ($q) {
+                $q->whereNull('deleted_at');
+            }], 'transaction_amount')
+            ->withSum(['deffered_earnings as earned_total' => function ($q) {
+                $q->whereNull('deleted_at')->where('status', 1);
+            }], 'transaction_amount')
+            ->withSum(['deffered_earnings as unearned_total' => function ($q) {
+                $q->whereNull('deleted_at')->where('status', 0);
+            }], 'transaction_amount')
+            ->withCount([
+                'deffered_earnings as earnings_count' => function ($q) {
+                    $q->whereNull('deleted_at');
+                },
+                'deffered_earnings as earned_count' => function ($q) {
+                    $q->whereNull('deleted_at')->where('status', 1);
+                },
+                'deffered_earnings as unearned_count' => function ($q) {
+                    $q->whereNull('deleted_at')->where('status', 0);
+                },
+                'deffered_earnings as due_pending_count' => function ($q) use ($today) {
+                    $q->whereNull('deleted_at')
+                        ->where('status', 0)
+                        ->whereDate('end_date', '<=', $today);
+                },
+            ]);
+
+        if (!empty($search)) {
+            $query->where(function ($q) use ($search) {
+                $q->whereHas('customer', function ($q2) use ($search) {
+                    $q2->where('name', 'like', "%{$search}%");
+                })
+                    ->orWhere('invoice_number', 'like', "%{$search}%")
+                    ->orWhere('title', 'like', "%{$search}%")
+                    ->orWhere('order_number', 'like', "%{$search}%");
+            });
+        }
+
+        if (!empty($customer_id)) {
+            $query->where('customer_id', $customer_id);
+        }
+
+        if ($recognitionStatus === 'overdue') {
+            $query->whereHas('deffered_earnings', function ($q) use ($today) {
+                $q->where('status', 0)->whereDate('end_date', '<=', $today);
+            });
+        } elseif ($recognitionStatus === 'unearned') {
+            $query->whereDoesntHave('deffered_earnings', function ($q) {
+                $q->where('status', 1);
+            })->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 0);
+            });
+        } elseif ($recognitionStatus === 'partial') {
+            $query->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 1);
+            })->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 0);
+            });
+        } elseif ($recognitionStatus === 'full') {
+            $query->whereHas('deffered_earnings', function ($q) {
+                $q->where('status', 1);
+            })->whereDoesntHave('deffered_earnings', function ($q) {
+                $q->where('status', 0);
+            });
+        } elseif ($recognitionStatus === 'no_schedule') {
+            $query->whereDoesntHave('deffered_earnings');
+        }
+
+        $statusLabels = [
+            'full' => 'Fully earned',
+            'partial' => 'Partial',
+            'unearned' => 'Unearned',
+            'no_schedule' => 'No schedule',
+        ];
+
+        $rows = collect();
+
+        $query->orderBy($sortColumn, $sortDirection)
+            ->get()
+            ->each(function (Invoice $invoice) use ($rows, $today, $statusLabels) {
+                $earningsCount = (int) ($invoice->earnings_count ?? 0);
+                $earnedCount = (int) ($invoice->earned_count ?? 0);
+                $unearnedCount = (int) ($invoice->unearned_count ?? 0);
+
+                if ($earningsCount === 0) {
+                    $recognitionStatusLabel = 'no_schedule';
+                } elseif ($unearnedCount === 0) {
+                    $recognitionStatusLabel = 'full';
+                } elseif ($earnedCount === 0) {
+                    $recognitionStatusLabel = 'unearned';
+                } else {
+                    $recognitionStatusLabel = 'partial';
+                }
+
+                $base = [
+                    'invoice_number' => $invoice->invoice_number,
+                    'title' => $invoice->title,
+                    'customer' => optional($invoice->customer)->name,
+                    'invoice_period_start' => $invoice->getRawOriginal('deffered_start'),
+                    'invoice_period_end' => $invoice->getRawOriginal('deffered_end'),
+                    'currency' => $invoice->currency,
+                    'invoice_total' => (float) ($invoice->earnings_total ?? 0),
+                    'invoice_earned' => (float) ($invoice->earned_total ?? 0),
+                    'invoice_unearned' => (float) ($invoice->unearned_total ?? 0),
+                    'invoice_status' => $statusLabels[$recognitionStatusLabel] ?? $recognitionStatusLabel,
+                    'due_pending_count' => (int) ($invoice->due_pending_count ?? 0),
+                ];
+
+                if ($invoice->deffered_earnings->isEmpty()) {
+                    $rows->push(array_merge($base, [
+                        'period_start' => '',
+                        'period_end' => '',
+                        'days' => '',
+                        'period_amount' => '',
+                        'period_status' => '',
+                    ]));
+
+                    return;
+                }
+
+                foreach ($invoice->deffered_earnings as $earning) {
+                    $endDate = $earning->getRawOriginal('end_date');
+                    $status = (int) $earning->status;
+                    $isDue = $status === 0 && $endDate && $endDate <= $today;
+
+                    if ($status === 1) {
+                        $periodStatus = 'Earned';
+                    } elseif ($isDue) {
+                        $periodStatus = 'Due / pending';
+                    } else {
+                        $periodStatus = 'Unearned';
+                    }
+
+                    $rows->push(array_merge($base, [
+                        'period_start' => $earning->getRawOriginal('start_date'),
+                        'period_end' => $endDate,
+                        'days' => (int) ($earning->getRawOriginal('number_of_days') ?? $earning->getRawOriginal('days') ?? 0),
+                        'period_amount' => (float) $earning->getRawOriginal('transaction_amount'),
+                        'period_status' => $periodStatus,
+                    ]));
+                }
+            });
+
+        $audit = new AuditLog();
+        $audit->date_changed = date('Y-m-d H:i:s');
+        $audit->changed_by = auth()->user()->id;
+        $audit->event = 'Exported Deferred Recognition';
+        $audit->save();
+
+        return Excel::download(
+            new DefferedRecognitionExport(
+                $rows,
+                now()->format('Y-m-d H:i:s'),
+                $today
+            ),
+            'deferred-recognition-' . now()->format('Y-m-d-His') . '.xlsx'
+        );
+    }
+
+    public function runRecognition(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'invoice_ids' => 'nullable|array',
+            'invoice_ids.*' => 'integer',
+            'earning_ids' => 'nullable|array',
+            'earning_ids.*' => 'integer',
+            'recognize_all_due' => 'nullable|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return redirect()->back()->with('error', $validator->errors()->first());
+        }
+
+        $recognizeAllDue = (bool) $request->boolean('recognize_all_due');
+        $invoiceIds = $request->input('invoice_ids');
+        $earningIds = $request->input('earning_ids');
+
+        if (!$recognizeAllDue && empty($invoiceIds) && empty($earningIds)) {
+            return redirect()->back()->with('error', _lang('Please select at least one invoice or period to recognize.'));
+        }
+
+        if (!$recognizeAllDue) {
+            $invoiceIds = !empty($invoiceIds) ? array_map('intval', $invoiceIds) : null;
+            $earningIds = !empty($earningIds) ? array_map('intval', $earningIds) : null;
+
+            // Scope to current business deferred invoices only.
+            if ($invoiceIds !== null) {
+                $invoiceIds = Invoice::query()
+                    ->where('is_deffered', 1)
+                    ->whereIn('id', $invoiceIds)
+                    ->pluck('id')
+                    ->all();
+            }
+
+            if ($earningIds !== null) {
+                $earningIds = DefferedEarning::query()
+                    ->whereIn('id', $earningIds)
+                    ->whereHas('invoice', function ($q) {
+                        $q->where('is_deffered', 1);
+                    })
+                    ->pluck('id')
+                    ->all();
+            }
+
+            if (($invoiceIds === null || $invoiceIds === []) && ($earningIds === null || $earningIds === [])) {
+                return redirect()->back()->with('error', _lang('No valid deferred invoices or periods found to recognize.'));
+            }
+        } else {
+            $invoiceIds = null;
+            $earningIds = null;
+        }
+
+        $summary = (new DefferedInvoiceTask())->run(
+            earningIds: !empty($earningIds) ? $earningIds : null,
+            invoiceIds: $recognizeAllDue ? null : (!empty($invoiceIds) ? $invoiceIds : null),
+            onlyDue: true
+        );
+
+        $processed = (int) ($summary['processed'] ?? 0);
+        $failed = (int) ($summary['failed'] ?? 0);
+        $already = (int) ($summary['already_processed'] ?? 0);
+
+        if ($processed === 0 && $failed === 0) {
+            return redirect()->back()->with(
+                'error',
+                _lang('No due periods were pending recognition for the selected items.')
+            );
+        }
+
+        $message = _lang('Recognition finished') . ": {$processed} " . _lang('processed');
+        if ($already > 0) {
+            $message .= ", {$already} " . _lang('already processed');
+        }
+        if ($failed > 0) {
+            $message .= ", {$failed} " . _lang('failed');
+        }
+
+        // audit log
+        $audit = new AuditLog();
+        $audit->date_changed = date('Y-m-d H:i:s');
+        $audit->changed_by = auth()->user()->id;
+        $audit->event = 'Deferred recognition run: ' . $message;
+        $audit->save();
+
+        return redirect()->back()->with(
+            $failed > 0 && $processed === 0 ? 'error' : 'success',
+            $message
+        );
     }
 
     public function trash(Request $request)

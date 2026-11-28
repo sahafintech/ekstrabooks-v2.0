@@ -560,6 +560,9 @@ Route::group(['middleware' => $initialMiddleware], function () {
 
 		// Deffered Invoices
 		Route::get('deffered_invoices/trash', [DefferedInvoiceController::class, 'trash'])->name('deffered_invoices.trash');
+		Route::get('deffered_invoices/recognition', [DefferedInvoiceController::class, 'recognition'])->name('deffered_invoices.recognition');
+		Route::get('deffered_invoices/recognition/export', [DefferedInvoiceController::class, 'exportRecognition'])->name('deffered_invoices.recognition.export');
+		Route::post('deffered_invoices/recognition/run', [DefferedInvoiceController::class, 'runRecognition'])->name('deffered_invoices.recognition.run');
 		Route::post('deffered_invoices/{id}/restore', [DefferedInvoiceController::class, 'restore'])->name('deffered_invoices.restore');
 		Route::post('deffered_invoices/bulk_restore', [DefferedInvoiceController::class, 'bulk_restore'])->name('deffered_invoices.bulk_restore');
 		Route::post('deffered_invoices/bulk_permanent_destroy', [DefferedInvoiceController::class, 'bulk_permanent_destroy'])->name('deffered_invoices.bulk_permanent_destroy');

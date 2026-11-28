@@ -284,6 +284,8 @@ final class RolesAndPermissionsSeeder extends Seeder
             'deffered_invoices.restore',
             'deffered_invoices.send_email',
             'deffered_invoices.pdf',
+            'deffered_invoices.recognition',
+            'deffered_invoices.recognition.run',
 
             // =====================
             // DEFERRED PAYMENTS
@@ -902,6 +904,8 @@ final class RolesAndPermissionsSeeder extends Seeder
             'deffered_invoices.restore',
             'deffered_invoices.send_email',
             'deffered_invoices.pdf',
+            'deffered_invoices.recognition',
+            'deffered_invoices.recognition.run',
             'deffered_receive_payments.view',
             'deffered_receive_payments.create',
             'deffered_receive_payments.update',
@@ -1294,6 +1298,8 @@ final class RolesAndPermissionsSeeder extends Seeder
             'deffered_invoices.update',
             'deffered_invoices.send_email',
             'deffered_invoices.pdf',
+            'deffered_invoices.recognition',
+            'deffered_invoices.recognition.run',
             'deffered_receive_payments.view',
             'deffered_receive_payments.create',
             'deffered_receive_payments.update',

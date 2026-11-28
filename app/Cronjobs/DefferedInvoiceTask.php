@@ -22,6 +22,18 @@ class DefferedInvoiceTask
 
     public function __invoke(): array
     {
+        return $this->run();
+    }
+
+    /**
+     * Recognize deferred earnings.
+     *
+     * @param  array<int>|null  $earningIds  Limit to these earning IDs (null = all matching).
+     * @param  array<int>|null  $invoiceIds  Limit to earnings belonging to these invoices.
+     * @param  bool  $onlyDue  When true, only periods whose end_date is today or earlier.
+     */
+    public function run(?array $earningIds = null, ?array $invoiceIds = null, bool $onlyDue = true): array
+    {
         @ini_set('max_execution_time', 0);
         @set_time_limit(0);
 
@@ -31,33 +43,58 @@ class DefferedInvoiceTask
             'processed' => 0,
             'already_processed' => 0,
             'failed' => 0,
+            'skipped' => 0,
         ];
 
-        DefferedEarning::query()
+        $query = DefferedEarning::query()
             ->where('status', 0)
-            ->whereDate('end_date', '<=', $today)
             ->whereHas('invoice', function ($query) {
                 $query->where('is_deffered', 1);
-            })
-            ->chunkById(self::BATCH_SIZE, function ($earnings) use (&$summary, $currentTime) {
-                foreach ($earnings as $earning) {
-                    try {
-                        $result = $this->recognizeEarning((int) $earning->id, $currentTime);
-                        $summary[$result]++;
-                    } catch (Throwable $exception) {
-                        $summary['failed']++;
-
-                        Log::error('Deferred earning recognition failed.', [
-                            'earning_id' => $earning->id,
-                            'invoice_id' => $earning->invoice_id,
-                            'message' => $exception->getMessage(),
-                            'exception' => $exception,
-                        ]);
-                    }
-                }
             });
 
-        if (array_sum($summary) > 0) {
+        if ($onlyDue) {
+            $query->whereDate('end_date', '<=', $today);
+        }
+
+        if ($earningIds !== null) {
+            $earningIds = array_values(array_unique(array_map('intval', $earningIds)));
+
+            if ($earningIds === []) {
+                return $summary;
+            }
+
+            $query->whereIn('id', $earningIds);
+        }
+
+        if ($invoiceIds !== null) {
+            $invoiceIds = array_values(array_unique(array_map('intval', $invoiceIds)));
+
+            if ($invoiceIds === []) {
+                return $summary;
+            }
+
+            $query->whereIn('invoice_id', $invoiceIds);
+        }
+
+        $query->chunkById(self::BATCH_SIZE, function ($earnings) use (&$summary, $currentTime) {
+            foreach ($earnings as $earning) {
+                try {
+                    $result = $this->recognizeEarning((int) $earning->id, $currentTime);
+                    $summary[$result]++;
+                } catch (Throwable $exception) {
+                    $summary['failed']++;
+
+                    Log::error('Deferred earning recognition failed.', [
+                        'earning_id' => $earning->id,
+                        'invoice_id' => $earning->invoice_id,
+                        'message' => $exception->getMessage(),
+                        'exception' => $exception,
+                    ]);
+                }
+            }
+        });
+
+        if (($summary['processed'] + $summary['already_processed'] + $summary['failed']) > 0) {
             Log::info('Deferred invoice recognition run completed.', $summary);
         }
 

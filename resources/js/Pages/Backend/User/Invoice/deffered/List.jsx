@@ -520,6 +520,11 @@ export default function List({ invoices = [], meta = {}, filters = {}, customers
                     Add Deffered Invoice
                   </Button>
                 </Link>
+                <Link href={route("deffered_invoices.recognition")}>
+                  <Button variant="secondary">
+                    Recognition
+                  </Button>
+                </Link>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="secondary">

@@ -337,7 +337,12 @@ export function UserSidebar({ ...props }) {
             items.push({
                 title: "Deferred Invoice",
                 url: route("deffered_invoices.index"),
-                isActive: url.startsWith(deferredInvoicesBase),
+                isActive: url.startsWith(deferredInvoicesBase) && !url.includes("/recognition"),
+            });
+            items.push({
+                title: "Deferred Recognition",
+                url: route("deffered_invoices.recognition"),
+                isActive: url.includes("/deffered_invoices/recognition"),
             });
         }
         if (hasPermission("receive_payments.view")) {
