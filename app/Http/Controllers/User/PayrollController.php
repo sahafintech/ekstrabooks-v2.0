@@ -557,7 +557,8 @@ class PayrollController extends Controller
             'advance' => $advance,
             'loan' => $loan,
             'total_benefits' => $benefits->sum('amount'),
-            'total_deduction' => $deductions->sum('amount') + $advance + $loan,
+            // Manual deductions only — advance/loan are stored on their own columns.
+            'total_deduction' => $deductions->sum('amount'),
         ];
     }
 
@@ -589,19 +590,23 @@ class PayrollController extends Controller
         $payroll->total_cost_public_holiday = $payroll->cost_public_holiday * $calculationData['public_holidays'];
         $payroll->total_cost_weekend = $payroll->cost_weekend * $calculationData['weekend'];
         $payroll->current_salary = $employee->basic_salary;
+        $advance = (float) ($benefitsData['advance'] ?? 0);
+        $loan = (float) ($benefitsData['loan'] ?? 0);
         $payroll->net_salary = $payroll->total_cost_normal_hours
             + $payroll->total_cost_overtime_hours
             + $payroll->total_cost_public_holiday
             + $payroll->total_cost_weekend
             + $benefitsData['total_benefits']
-            - $benefitsData['total_deduction'];
+            - $benefitsData['total_deduction']
+            - $advance
+            - $loan;
         $payroll->tax_amount = 0;
         $payroll->total_allowance = $benefitsData['total_benefits'];
         $payroll->total_deduction = $benefitsData['total_deduction'];
         $payroll->absence_fine = 0;
-        $payroll->advance = $benefitsData['advance'];
-        $payroll->loan = $benefitsData['loan'] ?? 0;
-        $payroll->loan_description = ($benefitsData['loan'] ?? 0) > 0
+        $payroll->advance = $advance;
+        $payroll->loan = $loan;
+        $payroll->loan_description = $loan > 0
             ? 'Employee loan installment (includes carry-forward if any)'
             : null;
         $payroll->status = 0;
@@ -873,14 +878,26 @@ class PayrollController extends Controller
             }
         }
 
+        $advance = (float) ($request->advance ?? 0);
+        $loan = $request->has('loan')
+            ? (float) $request->loan
+            : (float) ($payroll->loan ?? 0);
+        $loanDescription = $request->has('loan_description')
+            ? $request->loan_description
+            : $payroll->loan_description;
+
         $total_benefits  = $payroll->current_salary + $benefits;
-        $total_deduction = $deductions + $request->advance;
+        $total_deduction = $deductions + $advance + $loan;
 
         $payroll->net_salary = ($total_benefits - $total_deduction - $payroll->tax_amount);
         $payroll->total_allowance = $benefits;
         $payroll->total_deduction = $deductions;
-        $payroll->advance = $request->advance;
+        $payroll->advance = $advance;
         $payroll->advance_description = $request->advance_description;
+        $payroll->loan = $loan;
+        $payroll->loan_description = $loan > 0
+            ? ($loanDescription ?: 'Employee loan installment (includes carry-forward if any)')
+            : null;
         $payroll->save();
 
         DB::commit();

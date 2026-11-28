@@ -145,12 +145,18 @@ export default function View({
     };
 
     const calculateTotalDeductions = () => {
-        if (!deductions || !Array.isArray(deductions)) return 0;
-        const deductionsTotal = deductions.reduce(
-            (sum, item) => sum + parseFloat(item.amount || 0),
-            0
+        const deductionsTotal = Array.isArray(deductions)
+            ? deductions.reduce(
+                  (sum, item) => sum + parseFloat(item.amount || 0),
+                  0
+              )
+            : 0;
+        return (
+            deductionsTotal +
+            calculateTimesheetDeduction() +
+            parseFloat(advance || 0) +
+            parseFloat(payroll?.loan || 0)
         );
-        return deductionsTotal + calculateTimesheetDeduction();
     };
 
     const calculateTimesheetDeduction = () => {
@@ -704,6 +710,20 @@ export default function View({
                                                     <td className="text-right">
                                                         {formatCurrency({
                                                             amount: advance || 0,
+                                                        })}
+                                                    </td>
+                                                </tr>
+                                            )}
+
+                                            {Number(payroll?.loan || 0) > 0 && (
+                                                <tr>
+                                                    <td>
+                                                        {payroll?.loan_description ||
+                                                            "Loan Deduction"}
+                                                    </td>
+                                                    <td className="text-right">
+                                                        {formatCurrency({
+                                                            amount: payroll.loan,
                                                         })}
                                                     </td>
                                                 </tr>

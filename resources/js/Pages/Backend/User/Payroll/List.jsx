@@ -651,6 +651,8 @@ export default function List({
     const { data: editData, setData: setEditData, put, processing: editProcessing, errors: editErrors, reset: resetEdit } = useForm({
         advance: "",
         advance_description: "",
+        loan: "",
+        loan_description: "",
         deductions: [],
         allowances: [],
         _method: "PUT",
@@ -666,6 +668,26 @@ export default function List({
         if (Number(payroll.checker_status) === 1) return "Verified";
 
         return "Draft";
+    };
+
+    // Older payslips stored advance+loan inside total_deduction; newer ones keep them separate.
+    const getOtherDeductions = (payroll) => {
+        const total = Number(payroll.total_deduction || 0);
+        const advance = Number(payroll.advance || 0);
+        const loan = Number(payroll.loan || 0);
+        const allowance = Number(payroll.total_allowance || 0);
+        const tax = Number(payroll.tax_amount || payroll.total_tax || 0);
+        const basic = Number(payroll.current_salary || 0);
+        const net = Number(payroll.net_salary || 0);
+
+        const legacyNet = basic + allowance - total - tax;
+        const modernNet = basic + allowance - total - advance - loan - tax;
+
+        if (Math.abs(legacyNet - net) < 0.02 && Math.abs(modernNet - net) >= 0.02) {
+            return Math.max(0, total - advance - loan);
+        }
+
+        return total;
     };
 
     const buildEmailBody = (recipientId) => {
@@ -1334,9 +1356,16 @@ export default function List({
         setEditingPayroll(payroll);
 
         // Initialize form data
+        const toMoney = (value) =>
+            value === null || value === undefined || value === ""
+                ? ""
+                : Number(value).toFixed(2);
+
         setEditData({
-            advance: payroll.advance || "",
+            advance: toMoney(payroll.advance),
             advance_description: payroll.advance_description || "",
+            loan: toMoney(payroll.loan),
+            loan_description: payroll.loan_description || "",
             deductions: [],
             allowances: [],
             _method: "PUT",
@@ -1441,9 +1470,11 @@ export default function List({
             )
             : 0;
         const advance = parseFloat(editData.advance) || 0;
-        const calculatedNetSalary = currentSalary + totalAllowances - totalDeductions - advance;
+        const loan = parseFloat(editData.loan) || 0;
+        const calculatedNetSalary =
+            currentSalary + totalAllowances - totalDeductions - advance - loan;
         setNetSalary(calculatedNetSalary);
-    }, [editData.allowances, editData.deductions, editData.advance, editingPayroll]);
+    }, [editData.allowances, editData.deductions, editData.advance, editData.loan, editingPayroll]);
 
     return (
         <AuthenticatedLayout>
@@ -1900,6 +1931,15 @@ export default function List({
                                         <TableHead
                                             className="cursor-pointer whitespace-nowrap"
                                             onClick={() =>
+                                                handleSort("loan")
+                                            }
+                                        >
+                                            Loan Deduction{" "}
+                                            {renderSortIcon("loan")}
+                                        </TableHead>
+                                        <TableHead
+                                            className="cursor-pointer whitespace-nowrap"
+                                            onClick={() =>
                                                 handleSort("net_salary")
                                             }
                                         >
@@ -2200,9 +2240,8 @@ export default function List({
                                                     amount: payrolls.reduce(
                                                         (acc, payroll) =>
                                                             acc +
-                                                            Number(
-                                                                payroll.total_deduction ||
-                                                                0
+                                                            getOtherDeductions(
+                                                                payroll
                                                             ),
                                                         0
                                                     ),
@@ -2217,6 +2256,21 @@ export default function List({
                                                             acc +
                                                             Number(
                                                                 payroll.advance ||
+                                                                0
+                                                            ),
+                                                        0
+                                                    ),
+                                                })}
+                                            </span>
+                                        </TableCell>
+                                        <TableCell>
+                                            <span className="text-red-600">
+                                                {formatCurrency({
+                                                    amount: payrolls.reduce(
+                                                        (acc, payroll) =>
+                                                            acc +
+                                                            Number(
+                                                                payroll.loan ||
                                                                 0
                                                             ),
                                                         0
@@ -2394,12 +2448,19 @@ export default function List({
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap">
                                                     {formatCurrency({
-                                                        amount: payroll.total_deduction,
+                                                        amount: getOtherDeductions(
+                                                            payroll
+                                                        ),
                                                     })}
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap">
                                                     {formatCurrency({
                                                         amount: payroll.advance,
+                                                    })}
+                                                </TableCell>
+                                                <TableCell className="whitespace-nowrap">
+                                                    {formatCurrency({
+                                                        amount: payroll.loan,
                                                     })}
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap">
@@ -2716,6 +2777,57 @@ export default function List({
                                         />
                                         <InputError
                                             message={editErrors.advance_description}
+                                            className="text-sm"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-12 mt-2">
+                                    <Label
+                                        htmlFor="loan"
+                                        className="md:col-span-2 col-span-12"
+                                    >
+                                        Loan Deduction
+                                    </Label>
+                                    <div className="md:col-span-10 col-span-12 md:mt-0 mt-2">
+                                        <Input
+                                            type="number"
+                                            value={editData.loan}
+                                            onChange={(e) =>
+                                                setEditData("loan", e.target.value)
+                                            }
+                                            className="md:w-1/2 w-full"
+                                        />
+                                        <p className="text-xs text-muted-foreground mt-1">
+                                            Auto-calculated from active employee loans for this period. Adjust only if needed.
+                                        </p>
+                                        <InputError
+                                            message={editErrors.loan}
+                                            className="text-sm"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-12 mt-2">
+                                    <Label
+                                        htmlFor="loan_description"
+                                        className="md:col-span-2 col-span-12"
+                                    >
+                                        Loan Description
+                                    </Label>
+                                    <div className="md:col-span-10 col-span-12 md:mt-0 mt-2">
+                                        <Textarea
+                                            value={editData.loan_description}
+                                            onChange={(e) =>
+                                                setEditData(
+                                                    "loan_description",
+                                                    e.target.value
+                                                )
+                                            }
+                                            className="md:w-1/2 w-full"
+                                        />
+                                        <InputError
+                                            message={editErrors.loan_description}
                                             className="text-sm"
                                         />
                                     </div>
