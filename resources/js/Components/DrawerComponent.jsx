@@ -157,11 +157,11 @@ const DrawerComponent = ({
 
         {/* Content */}
         <div className={cn(
-          'flex flex-col',
-          (position === 'left' || position === 'right') && 'h-[calc(100%-60px)]',
+          'flex flex-col overflow-y-auto',
+          (position === 'left' || position === 'right') && 'h-[calc(100%-60px)] px-4 pb-4',
           position === 'bottom' && 'max-h-[80vh] pb-4 px-4',
           position === 'top' && 'max-h-[80vh] px-4 pb-4',
-          title && 'pt-0',
+          title && 'pt-4',
           !title && (position === 'left' || position === 'right') && 'pt-12 h-full',
           !title && position === 'top' && 'pt-12',
           !title && position === 'bottom' && 'pt-4'
