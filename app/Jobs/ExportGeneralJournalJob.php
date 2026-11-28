@@ -18,7 +18,7 @@ class ExportGeneralJournalJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 600;
+    public int $timeout = 1800;
     public int $tries = 2;
     public int $backoff = 30;
 
@@ -36,12 +36,13 @@ class ExportGeneralJournalJob implements ShouldQueue
         $this->authenticateExportContext($export);
 
         try {
-            $service->storeJournalCsv($export);
+            $service->storeJournal($export);
             $export->refresh();
             $service->notifyReady($export);
         } catch (Throwable $e) {
             Log::error('General journal export failed', [
                 'export_id' => $export->id,
+                'format' => $export->format,
                 'message' => $e->getMessage(),
             ]);
             $export->markFailed($e->getMessage());

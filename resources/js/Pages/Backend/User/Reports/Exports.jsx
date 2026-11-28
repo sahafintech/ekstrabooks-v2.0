@@ -161,7 +161,7 @@ export default function Exports({ exports: initialExports = [], meta = {} }) {
                     <div className="p-4">
                         <div className="mb-4 flex items-center justify-between gap-3">
                             <p className="text-sm text-muted-foreground">
-                                Large exports are prepared in the background. Progress updates live while processing.
+                                Excel (XLSX) and CSV exports for large date ranges are prepared in the background. Progress updates live while processing.
                             </p>
                             <Button
                                 variant="outline"
@@ -183,6 +183,7 @@ export default function Exports({ exports: initialExports = [], meta = {} }) {
                                 <TableHeader>
                                     <TableRow>
                                         <TableHead>Type</TableHead>
+                                        <TableHead>Format</TableHead>
                                         <TableHead>Date Range</TableHead>
                                         <TableHead>Status</TableHead>
                                         <TableHead>Progress</TableHead>
@@ -194,7 +195,7 @@ export default function Exports({ exports: initialExports = [], meta = {} }) {
                                 <TableBody>
                                     {(exports || []).length === 0 ? (
                                         <TableRow>
-                                            <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
+                                            <TableCell colSpan={8} className="h-24 text-center text-muted-foreground">
                                                 No exports yet. Start one from General Journal or Ledger.
                                             </TableCell>
                                         </TableRow>
@@ -213,6 +214,11 @@ export default function Exports({ exports: initialExports = [], meta = {} }) {
                                                             {item.error}
                                                         </div>
                                                     ) : null}
+                                                </TableCell>
+                                                <TableCell>
+                                                    <Badge variant="outline">
+                                                        {(item.format || "csv").toUpperCase()}
+                                                    </Badge>
                                                 </TableCell>
                                                 <TableCell>
                                                     {(item.filters?.start_date || "—") +

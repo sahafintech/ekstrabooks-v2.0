@@ -25,11 +25,13 @@ class ReportExportReady extends Notification
         return [
             'title' => $this->export->typeLabel() . ' export ready',
             'message' => sprintf(
-                'Your %s export (%s to %s) is ready to download.',
+                'Your %s %s export (%s to %s) is ready to download.',
                 $this->export->typeLabel(),
+                strtoupper($this->export->format ?: 'csv'),
                 $this->export->filters['start_date'] ?? '',
                 $this->export->filters['end_date'] ?? ''
             ),
+            'format' => $this->export->format,
             'export_id' => $this->export->id,
             'type' => $this->export->type,
             'file_name' => $this->export->file_name,

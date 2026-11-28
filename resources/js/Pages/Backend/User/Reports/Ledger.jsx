@@ -24,6 +24,13 @@ import { Toaster } from "@/Components/ui/toaster";
 import PageHeader from "@/Components/PageHeader";
 import { formatAmount, parseDateObject } from "@/lib/utils";
 import DateTimePicker from "@/Components/DateTimePicker";
+import { ChevronDown } from "lucide-react";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/Components/ui/dropdown-menu";
 
 export default function Ledger({
     report_data,
@@ -345,14 +352,17 @@ export default function Ledger({
         }, 300);
     };
 
-    const handleExport = () => {
+    const handleExport = (format = "xlsx") => {
         toast.message("Preparing export…", {
             description:
-                "Small ranges download immediately. Large ranges are queued — check My Exports when ready.",
+                format === "xlsx"
+                    ? "Excel is the default. Small ranges download immediately; large ranges are queued — check My Exports."
+                    : "CSV is best for very large ranges. Small ranges download immediately; large ranges are queued.",
         });
         window.location.href = route("reports.ledger_export", {
             date1: data.date1,
             date2: data.date2,
+            format,
         });
     };
 
@@ -403,9 +413,22 @@ export default function Ledger({
                                 <Button variant="outline" onClick={handlePrint}>
                                     Print
                                 </Button>
-                                <Button variant="outline" onClick={handleExport}>
-                                    Export CSV
-                                </Button>
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button variant="outline">
+                                            Export
+                                            <ChevronDown className="ml-2 h-4 w-4" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="start">
+                                        <DropdownMenuItem onClick={() => handleExport("xlsx")}>
+                                            Excel (XLSX)
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => handleExport("csv")}>
+                                            CSV
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
                                 <Button variant="ghost" asChild>
                                     <Link href={route("reports.exports.index")}>
                                         My Exports

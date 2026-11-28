@@ -16,6 +16,9 @@ class ReportExport extends Model
     public const TYPE_GENERAL_JOURNAL = 'general_journal';
     public const TYPE_LEDGER = 'ledger';
 
+    public const FORMAT_CSV = 'csv';
+    public const FORMAT_XLSX = 'xlsx';
+
     protected $fillable = [
         'type',
         'format',

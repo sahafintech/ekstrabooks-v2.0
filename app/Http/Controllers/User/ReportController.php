@@ -2149,10 +2149,21 @@ class ReportController extends Controller
 
 		session(['start_date' => $date1->toDateString(), 'end_date' => $date2->toDateString()]);
 
+		$format = $exportService->normalizeFormat($request->get('format'));
 		$businessId = (int) $request->activeBusiness->id;
 		$rowCount = $exportService->countLedgerRows($date1, $date2, $businessId);
 
-		if ($rowCount <= ReportExportService::SYNC_ROW_THRESHOLD) {
+		if ($rowCount <= $exportService->syncThresholdFor($format)) {
+			if ($format === ReportExportService::FORMAT_XLSX) {
+				return $exportService->downloadLedgerXlsx(
+					$date1,
+					$date2,
+					$businessId,
+					$request->activeBusiness->name,
+					$request->activeBusiness->currency
+				);
+			}
+
 			return $exportService->streamLedgerCsv(
 				$date1,
 				$date2,
@@ -2166,7 +2177,8 @@ class ReportController extends Controller
 			$request,
 			ReportExport::TYPE_LEDGER,
 			$date1,
-			$date2
+			$date2,
+			$format
 		);
 
 		return redirect()
@@ -2190,10 +2202,21 @@ class ReportController extends Controller
 
 		session(['start_date' => $date1->toDateString(), 'end_date' => $date2->toDateString()]);
 
+		$format = $exportService->normalizeFormat($request->get('format'));
 		$businessId = (int) $request->activeBusiness->id;
 		$rowCount = $exportService->countJournalRows($date1, $date2, $businessId);
 
-		if ($rowCount <= ReportExportService::SYNC_ROW_THRESHOLD) {
+		if ($rowCount <= $exportService->syncThresholdFor($format)) {
+			if ($format === ReportExportService::FORMAT_XLSX) {
+				return $exportService->downloadJournalXlsx(
+					$date1,
+					$date2,
+					$businessId,
+					$request->activeBusiness->name,
+					$request->activeBusiness->currency
+				);
+			}
+
 			return $exportService->streamJournalCsv(
 				$date1,
 				$date2,
@@ -2207,7 +2230,8 @@ class ReportController extends Controller
 			$request,
 			ReportExport::TYPE_GENERAL_JOURNAL,
 			$date1,
-			$date2
+			$date2,
+			$format
 		);
 
 		return redirect()
@@ -2306,7 +2330,7 @@ class ReportController extends Controller
 		}
 
 		return Storage::disk('local')->download($export->file_path, $export->file_name, [
-			'Content-Type' => 'text/csv; charset=UTF-8',
+			'Content-Type' => app(ReportExportService::class)->mimeTypeFor($export->format ?? 'csv'),
 		]);
 	}
 

@@ -18,7 +18,7 @@ class ExportLedgerJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 600;
+    public int $timeout = 1800;
     public int $tries = 2;
     public int $backoff = 30;
 
@@ -36,12 +36,13 @@ class ExportLedgerJob implements ShouldQueue
         $this->authenticateExportContext($export);
 
         try {
-            $service->storeLedgerCsv($export);
+            $service->storeLedger($export);
             $export->refresh();
             $service->notifyReady($export);
         } catch (Throwable $e) {
             Log::error('Ledger export failed', [
                 'export_id' => $export->id,
+                'format' => $export->format,
                 'message' => $e->getMessage(),
             ]);
             $export->markFailed($e->getMessage());
