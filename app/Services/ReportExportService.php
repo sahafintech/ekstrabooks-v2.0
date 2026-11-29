@@ -146,6 +146,7 @@ class ReportExportService
         $totalDebit = (float) ($totals['debit'] ?? 0);
         $totalCredit = (float) ($totals['credit'] ?? 0);
 
+        // Keep full ledger precision — do not round-then-sum (that invented the ~$0.59 deferred drift).
         return [
             'Total',
             '',
@@ -157,9 +158,9 @@ class ReportExportService
             '',
             '',
             '',
-            round($totalDebit, 2),
-            round($totalCredit, 2),
-            round($totalDebit - $totalCredit, 2),
+            $totalDebit,
+            $totalCredit,
+            $totalDebit - $totalCredit,
         ];
     }
 
@@ -170,6 +171,7 @@ class ReportExportService
         $rate = (float) $transaction->getRawOriginal('currency_rate');
         $isDebit = $transaction->dr_cr === 'dr';
 
+        // Export exact posted amounts so CSV/XLSX reconcile with the ledger / SQL SUM.
         return [
             $transaction->trans_date,
             optional($transaction->account)->account_name,
@@ -177,12 +179,12 @@ class ReportExportService
             $this->formatJournalRefType($transaction->ref_type),
             $transaction->payee_name,
             $transaction->transaction_currency,
-            $isDebit ? round($amount, 2) : 0,
-            $isDebit ? 0 : round($amount, 2),
-            round($rate, 2),
+            $isDebit ? $amount : 0,
+            $isDebit ? 0 : $amount,
+            $rate,
             $baseCurrency,
-            $isDebit ? round($baseAmount, 2) : 0,
-            $isDebit ? 0 : round($baseAmount, 2),
+            $isDebit ? $baseAmount : 0,
+            $isDebit ? 0 : $baseAmount,
             '',
         ];
     }
