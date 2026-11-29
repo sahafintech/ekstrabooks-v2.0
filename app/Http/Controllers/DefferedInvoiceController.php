@@ -102,7 +102,7 @@ class DefferedInvoiceController extends Controller
         // Get all customers for the filter dropdown
         $customers = Customer::all();
 
-        return Inertia::render('Backend/User/Invoice/Deffered/List', [
+        return Inertia::render('Backend/User/Invoice/deffered/List', [
             'invoices' => $invoices->items(),
             'meta' => [
                 'current_page' => $invoices->currentPage(),
@@ -303,7 +303,7 @@ class DefferedInvoiceController extends Controller
                 ];
             });
 
-        return Inertia::render('Backend/User/Invoice/Deffered/Recognition', [
+        return Inertia::render('Backend/User/Invoice/deffered/Recognition', [
             'invoices' => $invoices->items(),
             'meta' => [
                 'current_page' => $invoices->currentPage(),
@@ -649,7 +649,7 @@ class DefferedInvoiceController extends Controller
         $invoices = $query->orderBy($sorting['column'], $sorting['direction'])
             ->paginate($per_page);
 
-        return Inertia::render('Backend/User/Invoice/Deffered/Trash', [
+        return Inertia::render('Backend/User/Invoice/deffered/Trash', [
             'invoices' => $invoices->items(),
             'meta' => [
                 'current_page' => $invoices->currentPage(),
@@ -690,7 +690,7 @@ class DefferedInvoiceController extends Controller
         $decimalPlace = get_business_option('decimal_place', 2);
         $dateFormat = get_business_option('date_format', 'Y-m-d');
 
-        return Inertia::render('Backend/User/Invoice/Deffered/Create', [
+        return Inertia::render('Backend/User/Invoice/deffered/Create', [
             'invoice_title' => $invoice_title,
             'customers' => $customers,
             'currencies' => $currencies,
@@ -723,10 +723,9 @@ class DefferedInvoiceController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => $validator->errors()->first()
-            ]);
+            return redirect()->back()
+                ->withErrors($validator)
+                ->withInput();
         }
 
         DB::beginTransaction();
@@ -785,17 +784,7 @@ class DefferedInvoiceController extends Controller
         }
 
         $this->syncPendingDefferedEarnings($request, $invoice);
-
-        // if ($request->payments['date'][0] != null) {
-        //     foreach ($request->payments['date'] as $key => $date) {
-        //         $defferedPayment = new DefferedPayment();
-        //         $defferedPayment->invoice_id = $invoice->id;
-        //         $defferedPayment->date = Carbon::parse($date)->format('Y-m-d');
-        //         $defferedPayment->due_date = Carbon::parse($request->payments['due_date'][$key])->format('Y-m-d');
-        //         $defferedPayment->amount = $request->payments['amount'][$key];
-        //         $defferedPayment->save();
-        //     }
-        // }
+        $this->syncPendingDefferedPayments($request, $invoice, (float) $summary['grandTotal']);
 
         for ($i = 0; $i < count($request->product_id); $i++) {
             $invoiceItem = $invoice->items()->save(new InvoiceItem([
@@ -991,6 +980,7 @@ class DefferedInvoiceController extends Controller
 
     private function syncPendingDefferedEarnings(Request $request, Invoice $invoice): void
     {
+        // Never delete or rewrite recognized (status=1) earnings — that would orphan income txs.
         DefferedEarning::where('invoice_id', $invoice->id)
             ->where('status', 0)
             ->forceDelete();
@@ -1017,6 +1007,67 @@ class DefferedInvoiceController extends Controller
             $defferedEarnings->transaction_amount = $transactionAmount;
             $defferedEarnings->save();
         }
+    }
+
+    /**
+     * Ensure receive-payment UI has installment rows.
+     * Uses request schedule when provided; otherwise one installment for outstanding balance.
+     */
+    private function syncPendingDefferedPayments(Request $request, Invoice $invoice, float $grandTotal): void
+    {
+        $paymentsInput = $request->input('payments');
+
+        // Explicit schedule: payments[date][], due_date[], amount[]
+        if (is_array($paymentsInput) && ! empty($paymentsInput['date'][0] ?? null)) {
+            DefferedPayment::where('invoice_id', $invoice->id)
+                ->where('status', 0)
+                ->where('paid', '<=', 0)
+                ->forceDelete();
+
+            foreach ($paymentsInput['date'] as $key => $date) {
+                if (empty($date)) {
+                    continue;
+                }
+
+                $amount = (float) ($paymentsInput['amount'][$key] ?? 0);
+                if ($amount <= 0) {
+                    continue;
+                }
+
+                $payment = new DefferedPayment();
+                $payment->invoice_id = $invoice->id;
+                $payment->date = Carbon::parse($date)->format('Y-m-d');
+                $payment->due_date = Carbon::parse($paymentsInput['due_date'][$key] ?? $date)->format('Y-m-d');
+                $payment->amount = $amount;
+                $payment->paid = 0;
+                $payment->status = 0;
+                $payment->save();
+            }
+
+            return;
+        }
+
+        $paidOnInstallments = (float) DefferedPayment::where('invoice_id', $invoice->id)->sum('paid');
+        $remaining = round(max(0, $grandTotal - $paidOnInstallments), 8);
+
+        // Drop unpaid open installments so we can refresh the outstanding row.
+        DefferedPayment::where('invoice_id', $invoice->id)
+            ->where('status', 0)
+            ->where('paid', '<=', 0)
+            ->forceDelete();
+
+        if ($remaining <= 0) {
+            return;
+        }
+
+        $payment = new DefferedPayment();
+        $payment->invoice_id = $invoice->id;
+        $payment->date = Carbon::parse($invoice->getRawOriginal('invoice_date') ?? $invoice->invoice_date)->format('Y-m-d');
+        $payment->due_date = Carbon::parse($invoice->getRawOriginal('due_date') ?? $invoice->due_date)->format('Y-m-d');
+        $payment->amount = $remaining;
+        $payment->paid = 0;
+        $payment->status = 0;
+        $payment->save();
     }
 
     private function calculateTotal(Request $request)
@@ -1066,7 +1117,7 @@ class DefferedInvoiceController extends Controller
 
     public function import()
     {
-        return Inertia::render('Backend/User/Invoice/Deffered/Import');
+        return Inertia::render('Backend/User/Invoice/deffered/Import');
     }
 
     public function uploadImportFile(Request $request)
@@ -1118,7 +1169,7 @@ class DefferedInvoiceController extends Controller
             session()->put('deffered_invoice_import_headers', $headers);
             session()->save();
 
-            return Inertia::render('Backend/User/Invoice/Deffered/Import', [
+            return Inertia::render('Backend/User/Invoice/deffered/Import', [
                 'previewData' => [
                     'headers' => $headers,
                 ],
@@ -1405,7 +1456,7 @@ class DefferedInvoiceController extends Controller
             session()->put('deffered_invoice_import_mappings', $mappings);
             session()->save();
 
-            return Inertia::render('Backend/User/Invoice/Deffered/Import', [
+            return Inertia::render('Backend/User/Invoice/deffered/Import', [
                 'previewData' => [
                     'headers' => $headers,
                     'total_rows' => $totalRows,
@@ -1901,7 +1952,7 @@ class DefferedInvoiceController extends Controller
             ->map(fn($id) => (string) $id)
             ->toArray();
 
-        return Inertia::render('Backend/User/Invoice/Deffered/Edit', [
+        return Inertia::render('Backend/User/Invoice/deffered/Edit', [
             'invoice' => $invoice,
             'theAttachments' => $theAttachments,
             'customers' => $customers,
@@ -1951,6 +2002,15 @@ class DefferedInvoiceController extends Controller
 				->withInput();
         }
 
+        $invoice = Invoice::findOrFail($id);
+
+        // Recognized revenue posts must not be rewritten — editing would corrupt Unearned/AR vs income.
+        if (DefferedEarning::where('invoice_id', $invoice->id)->where('status', 1)->exists()) {
+            return redirect()
+                ->route('deffered_invoices.edit', $id)
+                ->with('error', _lang('This deferred invoice has recognized revenue and cannot be edited. Reverse recognition before making changes.'));
+        }
+
         DB::beginTransaction();
 
         $this->ensureDefaultAccounts($request);
@@ -1958,8 +2018,6 @@ class DefferedInvoiceController extends Controller
         $summary = $this->calculateTotal($request);
 
         $currentTime = Carbon::now();
-
-        $invoice                  = Invoice::find($id);
         $invoice->customer_id     = $request->input('customer_id');
         $invoice->title           = $request->input('title');
         $invoice->invoice_date    = Carbon::parse($request->input('invoice_date'))->setTime($currentTime->hour, $currentTime->minute, $currentTime->second)->format('Y-m-d H:i:s');
@@ -2019,24 +2077,7 @@ class DefferedInvoiceController extends Controller
         }
 
         $this->syncPendingDefferedEarnings($request, $invoice);
-
-        // if (isset($request->payments) &&  isset($request->payments['date'])) {
-        //     if ($request->payments['date'][0] != null) {
-        //         // delete all previous payments which have status 0
-        //         $defferedPayment = DefferedPayment::where('status', 0)->get();
-        //         foreach ($defferedPayment as $payment) {
-        //             $payment->delete();
-        //         }
-        //         foreach ($request->payments['date'] as $key => $date) {
-        //             $defferedPayment = new DefferedPayment();
-        //             $defferedPayment->invoice_id = $invoice->id;
-        //             $defferedPayment->date = Carbon::parse($date)->format('Y-m-d');
-        //             $defferedPayment->due_date = Carbon::parse($request->payments['due_date'][$key])->format('Y-m-d');
-        //             $defferedPayment->amount = $request->payments['amount'][$key];
-        //             $defferedPayment->save();
-        //         }
-        //     }
-        // }
+        $this->syncPendingDefferedPayments($request, $invoice, (float) $summary['grandTotal']);
 
         // if ($request->deductions['amount'][0] != null) {
         //     $deductions = DefferedDeduction::where('invoice_id', $invoice->id)->get();
@@ -2342,7 +2383,7 @@ class DefferedInvoiceController extends Controller
         // add activeBusiness object to request
         $request->merge(['activeBusiness' => $defferedInvoice->business]);
 
-        return Inertia::render('Backend/User/Invoice/Deffered/PublicView', [
+        return Inertia::render('Backend/User/Invoice/deffered/PublicView', [
             'defferedInvoice' => $defferedInvoice,
         ]);
     }
@@ -2375,7 +2416,7 @@ class DefferedInvoiceController extends Controller
             ->where('email_status', 1)
             ->get();
 
-        return Inertia::render('Backend/User/Invoice/Deffered/View', [
+        return Inertia::render('Backend/User/Invoice/deffered/View', [
             'invoice' => $invoice,
             'attachments' => $attachments,
             'decimalPlaces' => $decimalPlaces,

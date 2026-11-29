@@ -1385,7 +1385,7 @@ export default function Edit({
                                 >
                                     Reset
                                 </Button>
-                                <Button type="submit" disabled={processing}>
+                                <Button type="submit" disabled={processing || hasEarnedEarnings}>
                                     Update Deffered Invoice
                                 </Button>
                             </div>
