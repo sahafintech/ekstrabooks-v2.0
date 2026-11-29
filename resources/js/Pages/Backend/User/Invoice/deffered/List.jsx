@@ -633,7 +633,7 @@ export default function List({ invoices = [], meta = {}, filters = {}, customers
                         onCheckedChange={toggleSelectAll}
                       />
                     </TableHead>
-                    <TableHead className="cursor-pointer" onClick={() => handleSort("order_number")}>
+                    <TableHead className="cursor-pointer max-w-[220px]" onClick={() => handleSort("order_number")}>
                       Policy Number {renderSortIcon("order_number")}
                     </TableHead>
                     <TableHead className="cursor-pointer" onClick={() => handleSort("invoice_number")}>
@@ -679,7 +679,9 @@ export default function List({ invoices = [], meta = {}, filters = {}, customers
                             onCheckedChange={() => toggleSelectInvoice(invoice.id)}
                           />
                         </TableCell>
-                        <TableCell>{invoice.order_number}</TableCell>
+                        <TableCell className="max-w-[220px] whitespace-normal break-words align-top">
+                          {invoice.order_number}
+                        </TableCell>
                         <TableCell>{invoice.invoice_number}</TableCell>
                         <TableCell>{invoice.deffered_start}</TableCell>
                         <TableCell>{invoice.deffered_end}</TableCell>
