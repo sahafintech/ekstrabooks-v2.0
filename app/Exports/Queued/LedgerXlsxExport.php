@@ -79,11 +79,11 @@ class LedgerXlsxExport implements FromGenerator, WithTitle, WithStyles, WithColu
             self::HEADER_ROW => [
                 'font' => [
                     'bold' => true,
-                    'color' => ['rgb' => 'FFFFFF'],
+                    'color' => ['rgb' => '000000'],
                 ],
                 'fill' => [
                     'fillType' => Fill::FILL_SOLID,
-                    'startColor' => ['rgb' => '1F4E79'],
+                    'startColor' => ['rgb' => 'E5E5E5'],
                 ],
                 'alignment' => [
                     'horizontal' => Alignment::HORIZONTAL_CENTER,
